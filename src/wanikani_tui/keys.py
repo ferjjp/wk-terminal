@@ -23,6 +23,7 @@ ACTIONS: dict[str, tuple[str, str, str]] = {
     "type_filter": ("t", "browse / lesson picker", "cycle item type"),
     "filter": ("f", "browse", "cycle filter (due, leeches, SRS group)"),
     "related": ("g", "item", "jump to a related item"),
+    "parts": ("c", "item / reviews / lessons", "what it is made of: each kanji or radical with its mnemonics"),
     "open": ("o", "item", "open on wanikani.com"),
     "audio": ("a", "item / lessons", "play audio"),
     "strokes": ("s", "item / lessons", "stroke order"),

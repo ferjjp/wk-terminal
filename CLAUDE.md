@@ -43,6 +43,8 @@ Terminal client for WaniKani (Python 3.13, Textual 8, uv). Installed as the `wk`
 - SessionScreen modes: review (submits), lesson (starts assignments), study (never writes; `core.record_study`).
   Anki mode (`self.anki`): Input disabled from the start, Space reveals, 1/2 grade via `_apply_verdict(override=True)`.
   While a verdict is shown the Input is disabled so Enter / +/- / ctrl+z reach the screen bindings.
+- `PartsScreen` (key `parts`, default `c`): component kanji/radicals with mnemonics, opened through `show_parts()` from
+  item, lesson and session screens; in a session only after the verdict (or Anki reveal), like `info`.
 - Do not define `_render` on widgets: it shadows Textual's `Widget._render`.
 - WaniKani's GET /reviews returns nothing (server-side); daily counts/streak/heatmap use local `session_items`.
 - `Database.conn` is a `_LockedConnection`: one RLock, rows fetched eagerly. Workers and the UI thread share it;
@@ -52,7 +54,7 @@ Terminal client for WaniKani (Python 3.13, Textual 8, uv). Installed as the `wk`
 
 - `uv run pytest` — logic, core (fake API in `tests/fixtures.py`), platform selection, real-cache data shapes
   (skipped when `~/.local/share/wanikani-tui/cache.sqlite3` is absent)
-- `uv run python tests/drive.py out/`, `tests/drive2.py out/`, `tests/drive3.py out/` — headless Textual drives that save PNG screenshots
+- `uv run python tests/drive.py out/`, `tests/drive2.py out/`, `tests/drive3.py out/`, `tests/drive5.py out/` (parts modal) — headless Textual drives that save PNG screenshots
 - `uv run python tests/pty_capture.py "r,a,enter" out.bin` — runs the app in a pty and lists kitty-graphics
   commands against painted placeholder cells; use this for any image bug before theorising
 - Set `WK_IMAGES=none|unicode` for headless runs.

@@ -179,6 +179,8 @@ class SubjectDetail(VerticalScroll):
             hints.append(f"[{key('audio')}] audio")
         if any(0x4E00 <= ord(c) <= 0x9FFF for c in (s.characters or "")):
             hints.append(f"[{key('strokes')}] stroke order")
+        if s.component_ids:
+            hints.append(f"[{key('parts')}] parts")
         hints += [f"[{key('synonym')}] add synonym", f"[{key('note')}] note", f"[{key('related')}] related", f"[{key('open')}] browser"]
         meta.append("\n" + "  ".join(hints), style="dim")
 
@@ -484,6 +486,120 @@ class RelatedPicker(ModalScreen[int | None]):
         self.dismiss(None)
 
 
+def parts_line(parts: list[Subject]) -> Text:
+    """One line: each component with its meaning, e.g. ' 平 Flat +  気 Energy'."""
+    t = Text()
+    for i, p in enumerate(parts):
+        if i:
+            t.append(" + ", style="dim")
+        t.append(f" {p.display_chars} ", style=f"bold white on {p.color}")
+        t.append(f" {p.primary_meaning}")
+    return t
+
+
+class PartsScreen(ModalScreen[int | None]):
+    """What an item is made of: each component kanji (or radical) with meanings, readings and mnemonics."""
+
+    DEFAULT_CSS = """
+    PartsScreen { align: center middle; }
+    PartsScreen > Vertical { width: 96; max-width: 95%; height: auto; max-height: 90%; border: thick $primary; background: $surface; padding: 0 1; }
+    PartsScreen VerticalScroll { height: auto; max-height: 100%; }
+    PartsScreen .part { border: round $secondary; padding: 0 1; height: auto; }
+    PartsScreen #hint { color: $text-muted; height: 1; }
+    """
+    BINDINGS = [
+        Binding("escape", "close", "Close"),
+        Binding(key("parts"), "close", "Close", show=False),
+    ] + ([
+        Binding(key("scroll_down"), "scroll(1)", "Down", show=False),
+        Binding(key("scroll_up"), "scroll(-1)", "Up", show=False),
+    ] if _vim() else [])
+
+    def __init__(self, subject: Subject, parts: list[Subject]) -> None:
+        super().__init__()
+        self.subject = subject
+        self.parts = parts
+
+    def compose(self) -> ComposeResult:
+        core = self.app.core  # type: ignore[attr-defined]
+        s = self.subject
+        with Vertical() as box:
+            box.border_title = f"{s.display_chars} · {s.primary_meaning} · made of"
+            with VerticalScroll():
+                for i, p in enumerate(self.parts, 1):
+                    card = Static(self._card(p, core.assignment_for(p.id)), classes="part")
+                    card.border_title = f"{i} · {p.label}"
+                    yield card
+            many = f"1-{min(9, len(self.parts))}" if len(self.parts) > 1 else "1"
+            yield Static(Text(f"{many} or Enter: full page · ↑↓ scroll · Esc close"), id="hint")
+
+    def on_mount(self) -> None:
+        self.query_one(VerticalScroll).focus()
+
+    @staticmethod
+    def _card(p: Subject, assignment: Any) -> Text:
+        t = Text()
+        t.append(f" {p.display_chars} ", style=f"bold white on {p.color}")
+        t.append(f"  {p.primary_meaning}", style="bold")
+        if p.alternative_meanings:
+            t.append(", " + ", ".join(p.alternative_meanings), style="dim")
+        t.append(f"   level {p.level}  ", style="dim")
+        if assignment and assignment.started:
+            stage = assignment.srs_stage
+            t.append(f" {SRS_NAMES.get(stage, stage)} ", style=f"bold white on {srs_color(stage)}")
+        else:
+            t.append(" not learned yet ", style="bold white on #555555")
+        if p.user_synonyms:
+            t.append("\nYour synonyms: " + ", ".join(p.user_synonyms), style="italic #77ffdd")
+        if p.user_note:
+            t.append("\nYour note: " + p.user_note, style="italic #ffd77a")
+        if p.is_kanji:
+            prim = p.primary_reading_type
+            sep = "\n"
+            for label, rtype in (("On'yomi", "onyomi"), ("Kun'yomi", "kunyomi"), ("Nanori", "nanori")):
+                rs = p.readings_of_type(rtype)
+                if rs:
+                    t.append(sep)
+                    t.append(f"{label}: " + ", ".join(fmt_reading(r, rtype) for r in rs), style="bold" if prim == rtype else "dim")
+                    sep = "   "
+        for title, mn, hint in (("Meaning", p.meaning_mnemonic, p.meaning_hint), ("Reading", p.reading_mnemonic, p.reading_hint)):
+            if not mn:
+                continue
+            t.append(f"\n\n{title}: ", style="bold")
+            t.append_text(mnemonic_text(mn))
+            if hint:
+                t.append("\nHint: ", style="bold dim")
+                t.append_text(mnemonic_text(hint))
+        return t
+
+    def action_scroll(self, by: int) -> None:
+        self.query_one(VerticalScroll).scroll_relative(y=by * 3, animate=False)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+    def on_key(self, event) -> None:
+        idx = 0 if event.key == "enter" else int(event.key) - 1 if event.key in tuple("123456789") else -1
+        if 0 <= idx < len(self.parts):
+            event.stop()
+            self.dismiss(self.parts[idx].id)
+
+
+def show_parts(screen: Screen, subject: Subject) -> None:
+    """Open the parts modal for a subject; picking a part opens its full page."""
+    app: WKApp = screen.app  # type: ignore[assignment]
+    parts = app.core.subjects(subject.component_ids)
+    if not parts:
+        screen.notify(f"{subject.display_chars} has no parts to show" if not subject.is_radical else "Radicals are the smallest part")
+        return
+
+    def go(sid: int | None) -> None:
+        if sid:
+            app.push_screen(SubjectScreen(app.core.subject(sid)))
+
+    app.push_screen(PartsScreen(subject, parts), go)
+
+
 class TextPrompt(ModalScreen[str | None]):
     DEFAULT_CSS = """
     TextPrompt { align: center middle; }
@@ -570,6 +686,7 @@ class SubjectScreen(Screen[None]):
     BINDINGS = [
         Binding(key("back"), "back", "Back"),
         Binding(key("related"), "related", "Related"),
+        Binding(key("parts"), "parts", "Parts"),
         Binding(key("audio"), "audio", "Audio"),
         Binding(key("strokes"), "strokes", "Strokes"),
         Binding(key("synonym"), "synonym", "Synonym"),
@@ -644,6 +761,9 @@ class SubjectScreen(Screen[None]):
             return
         self.app.call_from_thread(self.rebuild)
         self.app.call_from_thread(self.notify, "Saved to WaniKani")
+
+    def action_parts(self) -> None:
+        show_parts(self, self.subject)
 
     def action_related(self) -> None:
         rel = self.query_one(SubjectDetail).related()
@@ -885,6 +1005,7 @@ class SessionScreen(Screen[list[Item]]):
     BINDINGS = [
         Binding(key("leave"), "leave", "Wrap up / quit"),
         Binding(key("info"), "info", "Info"),
+        Binding(key("parts"), "parts", "Parts", show=False),  # a letter: only reaches us once the answer box is disabled
         Binding(key("undo"), "undo", "Undo"),
         # not priority bindings: while you type, the answer box must get every key (a "-" makes ー, digits and
         # spaces belong in meanings); once a verdict shows or in Anki mode the box is disabled, so these reach us
@@ -1084,6 +1205,7 @@ class SessionScreen(Screen[list[Item]]):
                 msg.append("\n" + ", ".join(fmt_reading(r, rtype) for r in s.accepted_readings), style="dim")
             if part is Part.READING and s.is_vocab and s.audio_urls and self.cfg.review_audio_autoplay:
                 self.wk.play_audio(s)
+            self._append_parts(msg, s, part)
             self._append_pitch(msg, s, part)
             self._append_breakdown(msg, s, part)
         else:
@@ -1094,6 +1216,7 @@ class SessionScreen(Screen[list[Item]]):
                 msg.append(f"   you typed: {typed.strip()}", style="dim")
             if part is Part.MEANING:
                 msg.append("\nAccepted: " + ", ".join(s.accepted_meanings[:6]), style="bold")
+                self._append_parts(msg, s, part)
             else:
                 want = f" ({rtype.replace('yomi', "'yomi")})" if rtype else ""
                 msg.append("\nAccepted: " + ", ".join(fmt_reading(r, rtype) for r in s.accepted_readings) + want, style="bold")
@@ -1136,7 +1259,8 @@ class SessionScreen(Screen[list[Item]]):
                 self.pending_submit = item  # sent when you continue, so undo stays possible until then
         else:
             self.pending_submit = None
-        msg.append(f"\n\nEnter to continue · {key('info')} details · {key('undo')} undo · {key('mark_correct')} accept / {key('mark_incorrect')} reject", style="dim")
+        parts_hint = f" · {key('parts')} parts" if s.component_ids else ""
+        msg.append(f"\n\nEnter to continue · {key('info')} details{parts_hint} · {key('undo')} undo · {key('mark_correct')} accept / {key('mark_incorrect')} reject", style="dim")
         fb.update(msg)
         self.awaiting = True
         self.last_typed = typed
@@ -1171,6 +1295,15 @@ class SessionScreen(Screen[list[Item]]):
                       if wanakana_hira(r["reading"]) not in (seg.reading, seg.reading.rstrip("っ"))]
             label = seg.label.replace(" (alternative)", "")
             msg.append(f" ({label}" + (f"; also {', '.join(others)}" if others else "") + ")", style="dim")
+
+    def _append_parts(self, msg: Text, s: Subject, part: Part) -> None:
+        """After a meaning: what each kanji of the word (or radical of the kanji) means."""
+        if part is not Part.MEANING or not s.component_ids:
+            return
+        parts = self.wk.core.subjects(s.component_ids)
+        if parts:
+            msg.append("\n")
+            msg.append_text(parts_line(parts))
 
     def _append_pitch(self, msg: Text, s: Subject, part: Part) -> None:
         if part is not Part.READING or not s.is_vocab or not self.cfg.ui_pitch_accent:
@@ -1225,6 +1358,7 @@ class SessionScreen(Screen[list[Item]]):
         msg = Text()
         if part is Part.MEANING:
             msg.append(", ".join(s.accepted_meanings[:6]), style="bold")
+            self._append_parts(msg, s, part)
         else:
             rtype = s.primary_reading_type if s.is_kanji else None
             msg.append(", ".join(fmt_reading(r, rtype) for r in s.accepted_readings), style="bold")
@@ -1234,7 +1368,8 @@ class SessionScreen(Screen[list[Item]]):
             self._append_breakdown(msg, s, part)
             if s.is_vocab and s.audio_urls and self.cfg.review_audio_autoplay:
                 self.wk.play_audio(s)
-        msg.append(f"\n\n{key('anki_correct')} knew it   {key('anki_incorrect')} didn't know", style="dim")
+        parts_hint = f"   {key('parts')} parts" if s.component_ids else ""
+        msg.append(f"\n\n{key('anki_correct')} knew it   {key('anki_incorrect')} didn't know{parts_hint}", style="dim")
         self.query_one("#feedback", Static).update(msg)
         self.query_one("#answer", Input).value = "(revealed)"
 
@@ -1350,6 +1485,14 @@ class SessionScreen(Screen[list[Item]]):
             self.notify("Answer first, then check the details")
             return
         self.app.push_screen(SubjectScreen(self.current[0].subject))
+
+    def action_parts(self) -> None:
+        if not self.current:
+            return
+        if not (self.awaiting or (self.anki and self.revealed)):
+            self.notify("Answer first, then check the parts")
+            return
+        show_parts(self, self.current[0].subject)
 
     def action_leave(self) -> None:
         q = self.queue
@@ -1547,6 +1690,7 @@ class LessonScreen(Screen[None]):
         Binding(key("prev_alt"), "prev", "Previous", show=False),
         Binding(key("audio"), "audio", "Audio"),
         Binding(key("strokes"), "strokes", "Strokes"),
+        Binding(key("parts"), "parts", "Parts"),
         Binding(key("full_app"), "full_app", "Open full WaniKani"),
         Binding(key("leave"), "leave", "Quit lessons"),
     ] + ([Binding("l", "next", "Next", show=False), Binding("h", "prev", "Previous", show=False)] if _vim() else [])
@@ -1610,6 +1754,9 @@ class LessonScreen(Screen[None]):
             self.app.push_screen(StrokeScreen(s))
         else:
             self.notify("No kanji in this item, so no stroke order")
+
+    def action_parts(self) -> None:
+        show_parts(self, self.items[self.index].subject)
 
     def on_key(self, event) -> None:
         if event.key == "enter":  # Enter = next item, and on the last item = start the quiz

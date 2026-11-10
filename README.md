@@ -108,6 +108,7 @@ Every key below can be changed under `[keys]` in the config file.
 | | Vocabulary shows its pitch accent and a reading breakdown: which reading each kanji contributes, coloured by whether it is a reading you know, a sound change (rendaku, sokuon) or an exception |
 | `y` | Add a meaning synonym to your account |
 | `n` | Edit your note |
+| `c` | Parts: each kanji of a word (or radical of a kanji) with its meanings, readings and mnemonics; `1`-`9` opens one in full |
 | `g` | Jump to a related item from a list |
 | `Tab` / `Enter` | Move between related-item chips and open one |
 | `o` | Open on wanikani.com |
@@ -126,9 +127,11 @@ Type the answer and press `Enter`. Readings convert romaji to kana as you type:
 | `F3` | Anki mode for this session: `Space` reveals the answer, `1` knew it, `2` didn't (`anki = true` in the config makes it the default) |
 | `Ctrl+Z` | Undo the last answer (until you continue) |
 | `F1` | Item details, after you answered |
+| `c` | Parts, after you answered: the kanji in the word (or radicals in the kanji) with meanings, readings and mnemonics |
 | `Esc` | Wrap up: finish the items already started, then quit. Press again to quit now |
 | `F2` | In the popup window: open the full app in place |
 
+After a meaning answer the feedback lists what each part means (平気: 平 Flat + 気 Energy).
 On a miss, the feedback names the item you probably confused it with (an item whose meaning
 or reading matches what you typed), shows the mnemonic, and for vocabulary the pitch accent.
 A submission that fails to reach WaniKani is queued and sent on the next sync.
@@ -141,6 +144,7 @@ A submission that fails to reach WaniKani is queued and sent on the next sync.
 | `Enter` | Next item; on the last item, start the quiz |
 | `a` | Play audio |
 | `s` | Stroke order |
+| `c` | Parts: the kanji or radicals the item is made of, with their mnemonics |
 | `Esc` | Leave lessons (nothing is recorded until the quiz) |
 
 Within a batch, radicals come before the kanji that use them and kanji before their
