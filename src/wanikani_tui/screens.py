@@ -1016,7 +1016,7 @@ class SessionScreen(Screen[list[Item]]):
         Binding(key("anki_reveal"), "anki_reveal", "Reveal", show=False),
         Binding(key("anki_correct"), "anki_correct", "Knew it", show=False),
         Binding(key("anki_incorrect"), "anki_incorrect", "Didn't know", show=False),
-        Binding(key("anki_toggle"), "anki_toggle", "Anki mode", show=False),
+        Binding(key("anki_toggle"), "anki_toggle", "Anki mode"),
         Binding(key("voice"), "voice", "Speak", priority=True),  # a function key by default: safe to take before the box
         Binding("enter", "continue", "Continue", show=False),
         Binding(key("full_app"), "full_app", "Open full WaniKani"),
@@ -1103,7 +1103,7 @@ class SessionScreen(Screen[list[Item]]):
         if self.anki:
             box.disabled = True
             box.placeholder = f"Anki mode · {key('anki_reveal')} to reveal"
-            self.query_one("#feedback", Static).update(Text(f"Think of the answer, then press {key('anki_reveal')}", style="dim"))
+            self.query_one("#feedback", Static).update(Text(f"Think of the answer, then press {key('anki_reveal')}  ·  {key('anki_toggle')} to type answers instead", style="dim"))
         else:
             box.disabled = False
             box.placeholder = "Your response" if part is Part.MEANING else "答え"
@@ -1501,7 +1501,7 @@ class SessionScreen(Screen[list[Item]]):
             if self.anki:
                 box.disabled = True
                 box.placeholder = f"Anki mode · {key('anki_reveal')} to reveal"
-                self.query_one("#feedback", Static).update(Text(f"Think of the answer, then press {key('anki_reveal')}", style="dim"))
+                self.query_one("#feedback", Static).update(Text(f"Think of the answer, then press {key('anki_reveal')}  ·  {key('anki_toggle')} to type answers instead", style="dim"))
             else:
                 box.disabled = False
                 box.placeholder = "Your response" if part is Part.MEANING else "答え"
