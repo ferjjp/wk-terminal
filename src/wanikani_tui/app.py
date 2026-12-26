@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from typing import Any
 
+from rich.style import Style
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
@@ -39,7 +40,7 @@ class DashboardScreen(Screen[None]):
     DashboardScreen #row1 { height: auto; }
     DashboardScreen #row1 > Panel { width: 1fr; }
     DashboardScreen #actions { height: auto; min-height: 4; content-align: center middle; text-align: center; margin-bottom: 1; }
-    DashboardScreen #sync { dock: bottom; height: 1; padding: 0 2; background: $panel; color: $text-muted; }
+    DashboardScreen #sync { dock: bottom; height: 1; margin-bottom: 1; padding: 0 2; background: $panel; color: $text-muted; }
     """
     BINDINGS = [
         Binding(key("reviews"), "reviews", "Reviews"),
@@ -88,10 +89,12 @@ class DashboardScreen(Screen[None]):
 
         reviews, lessons, next_at = core.due_counts()
         act = Text()
-        act.append(f"  {reviews}  ", style="bold white on #00aaff")
-        act.append(" reviews available   ")
-        act.append(f"  {lessons}  ", style="bold white on #ff00aa")
-        act.append(" lessons available")
+        go_reviews, go_lessons = Style(meta={"@click": "screen.reviews"}), Style(meta={"@click": "screen.lessons"})
+        act.append(f"  {reviews}  ", style=Style.parse("bold white on #00aaff") + go_reviews)
+        act.append(" reviews available", style=go_reviews)
+        act.append("   ")
+        act.append(f"  {lessons}  ", style=Style.parse("bold white on #ff00aa") + go_lessons)
+        act.append(" lessons available", style=go_lessons)
         if reviews == 0 and next_at:
             act.append(f"\nnext review at {next_at.astimezone().strftime('%a %H:%M')}", style="dim")
         st = db.goal_status(self.wk.core.cfg.goal_reviews_per_day)

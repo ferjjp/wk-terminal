@@ -6,10 +6,12 @@ import webbrowser
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from rich.style import Style
 from rich.text import Text
-from textual import on, work
+from textual import events, on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.message import Message
 from textual.containers import Horizontal, ItemGrid, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import DataTable, Footer, Header, Input, OptionList, Static
@@ -996,7 +998,7 @@ class SessionScreen(Screen[list[Item]]):
     SessionScreen #answer.correct { background: #1f7a3c 40%; border: tall #2fbf5f; }
     SessionScreen #answer.incorrect { background: #8a1c1c 40%; border: tall #e04040; }
     SessionScreen #feedback { width: 100%; height: auto; min-height: 3; padding: 1 2; content-align: center top; }
-    SessionScreen #status { dock: bottom; height: 1; padding: 0 2; background: $panel; }
+    SessionScreen #status { dock: bottom; height: 1; margin-bottom: 1; padding: 0 2; background: $panel; }
     SessionScreen.compact #stage { padding: 0 1; }
     SessionScreen.compact CharDisplay { margin: 0; }
     SessionScreen.compact #prompt { height: 1; }
@@ -1617,6 +1619,9 @@ class SessionScreen(Screen[list[Item]]):
         if self.current and self.awaiting:
             self.wk.play_audio(self.current[0].subject)
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        return self.popup if action == "full_app" else True  # the full app is only a destination from the popup
+
     def action_full_app(self) -> None:
         self.flush_submit(blocking=True)
         self.wk.core.end_session()
@@ -1740,11 +1745,26 @@ class StudyPickerScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class _PickTable(DataTable):
+    """DataTable that reports which row was clicked; the stock one stops the click and only moves the cursor."""
+
+    class RowClicked(Message):
+        def __init__(self, row: int) -> None:
+            super().__init__()
+            self.row = row
+
+    async def _on_click(self, event: events.Click) -> None:
+        row = event.style.meta.get("row", -1)
+        await super()._on_click(event)
+        if isinstance(row, int) and row >= 0:
+            self.post_message(self.RowClicked(row))
+
+
 class LessonPickerScreen(Screen[list[Item] | None]):
     """Choose which available lessons to take."""
 
     DEFAULT_CSS = """
-    LessonPickerScreen #hint { dock: bottom; height: 1; padding: 0 2; background: $panel; }
+    LessonPickerScreen #hint { dock: bottom; height: 1; margin-bottom: 1; padding: 0 2; background: $panel; }
     """
     BINDINGS = [
         Binding(key("back"), "cancel", "Cancel"),
@@ -1763,8 +1783,8 @@ class LessonPickerScreen(Screen[list[Item] | None]):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield DataTable(cursor_type="row", zebra_stripes=True)
-        yield Static("Space select · a all/none · t type filter · Enter start selected", id="hint")
+        yield _PickTable(cursor_type="row", zebra_stripes=True)
+        yield Static("Space or click select · a all/none · t type filter · Enter start selected", id="hint")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -1804,6 +1824,15 @@ class LessonPickerScreen(Screen[list[Item] | None]):
         self.fill()
         table.move_cursor(row=min(row + 1, table.row_count - 1))
 
+    @on(_PickTable.RowClicked)
+    def _row_clicked(self, event: _PickTable.RowClicked) -> None:
+        """A click on a row ticks or unticks it (the keyboard path is Space)."""
+        vis = self.visible()
+        if 0 <= event.row < len(vis):
+            self.selected ^= {vis[event.row].subject.id}
+            self.fill()
+            self.query_one(DataTable).move_cursor(row=event.row)
+
     def action_all(self) -> None:
         vis = {i.subject.id for i in self.visible()}
         self.selected = set() if vis <= self.selected else self.selected | vis
@@ -1828,7 +1857,7 @@ class LessonPickerScreen(Screen[list[Item] | None]):
 class LessonScreen(Screen[None]):
     DEFAULT_CSS = """
     LessonScreen #page { height: 1fr; }
-    LessonScreen #nav { dock: bottom; height: 1; padding: 0 2; background: $panel; }
+    LessonScreen #nav { dock: bottom; height: 1; margin-bottom: 1; padding: 0 2; background: $panel; }
     """
     BINDINGS = [
         Binding(key("next"), "next", "Next"),
@@ -1873,10 +1902,13 @@ class LessonScreen(Screen[None]):
         label = "New item" if self.popup else "Lesson"
         builds_on = [self.items[j].subject for j in range(index) if self.items[j].subject.id in s.component_ids]
         hint = ("   builds on " + " ".join(b.display_chars for b in builds_on)) if builds_on else ""
-        self.query_one("#nav", Static).update(
-            f"{label} {index + 1}/{len(self.items)}{hint}   ←/→ or Enter to navigate   " + ("Enter: start quiz" if last else "")
-            + ("   [F2 open full WaniKani]" if self.popup else "")
-        )
+        nav = Text(f"{label} {index + 1}/{len(self.items)}{hint}   ")
+        if index > 0:
+            nav.append("‹ previous", style=Style(bold=True, underline=True, meta={"@click": "screen.prev"}))
+            nav.append("   ")
+        nav.append("start quiz ›" if last else "next ›", style=Style(bold=True, underline=True, meta={"@click": "screen.next"}))
+        nav.append("   ←/→ or Enter" + ("   F2 open full WaniKani" if self.popup else ""), style="dim")
+        self.query_one("#nav", Static).update(nav)
         if s.is_vocab and s.audio_urls and settings().lessons_audio_autoplay:
             self.wk.play_audio(s)
 
@@ -1915,6 +1947,9 @@ class LessonScreen(Screen[None]):
             self.dismiss()
 
         self.app.push_screen(SessionScreen("lesson", self.items, popup=self.popup), close)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        return self.popup if action == "full_app" else True  # the full app is only a destination from the popup
 
     def action_full_app(self) -> None:
         self.wk.open_full_app()

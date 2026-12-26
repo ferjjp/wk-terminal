@@ -49,6 +49,9 @@ Terminal client for WaniKani (Python 3.13, Textual 8, uv). Installed as the `wk`
   While a verdict is shown the Input is disabled so Enter / +/- / ctrl+z reach the screen bindings.
 - `PartsScreen` (key `parts`, default `c`): component kanji/radicals with mnemonics, opened through `show_parts()` from
   item, lesson and session screens; in a session only after the verdict (or Anki reveal), like `info`.
+- Bars docked to the bottom need `margin-bottom: 1`, or they sit on the Footer's row and are never seen.
+- Mouse: click targets in Rich Text use `Style(meta={"@click": "screen.<action>"})`. DataTable stops row clicks, so
+  the lesson picker uses `_PickTable.RowClicked`. `full_app` (F2) is gated to the popup by `check_action`.
 - Do not define `_render` on widgets: it shadows Textual's `Widget._render`.
 - WaniKani's GET /reviews returns nothing (server-side); daily counts/streak/heatmap use local `session_items`.
 - `Database.conn` is a `_LockedConnection`: one RLock, rows fetched eagerly. Workers and the UI thread share it;
