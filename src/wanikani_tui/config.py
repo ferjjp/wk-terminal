@@ -85,6 +85,16 @@ order = "random"             # random | level | back_to_back
 show_mnemonic_on_miss = true
 audio_autoplay = true        # play vocabulary audio after its reading is answered
 
+[voice]
+# Speak answers instead of typing them (F4 in reviews). Needs the speech extra, see the README.
+model = "small"              # faster-whisper model: tiny | base | small | medium | large-v3 (or a local path)
+device = "auto"              # auto | cpu | cuda
+auto_submit = "correct"      # correct: submit by itself only when what it heard is right; anything else waits
+                             # for Enter, so a mishearing never costs you the item | always | never
+auto_listen = false          # start listening as soon as each question appears
+silence_ms = 700             # stop listening after this much silence
+input = ""                   # microphone device for the recorder ("" = system default)
+
 [lessons]
 batch_size = 0               # 0 = use your WaniKani preference
 audio_autoplay = true
@@ -133,7 +143,7 @@ evening_nudge = "20:00"      # one extra notification at this time if the goal i
 # related = "g"          open = "o"           audio = "a"            strokes = "s"
 # synonym = "y"          note = "n"           info = "f1"            undo = "ctrl+z"
 # mark_correct = "plus"  mark_incorrect = "minus"                    leave = "escape"
-# anki_reveal = "space"  anki_correct = "1"   anki_incorrect = "2"   anki_toggle = "f3"
+# anki_reveal = "space"  anki_correct = "1"   anki_incorrect = "2"   anki_toggle = "f3"    voice = "f4"
 # full_app = "f2"        next = "right"       prev = "left"          select = "space"  select_all = "a"
 # scroll_down = "j"      scroll_up = "k"
 """
@@ -146,6 +156,12 @@ class Settings:
     review_order: str = "random"
     review_show_mnemonic_on_miss: bool = True
     review_audio_autoplay: bool = True
+    voice_model: str = "small"
+    voice_device: str = "auto"
+    voice_auto_submit: str = "correct"
+    voice_auto_listen: bool = False
+    voice_silence_ms: int = 700
+    voice_input: str = ""
     lessons_batch_size: int = 0
     lessons_audio_autoplay: bool = True
     images_mode: str = "auto"
@@ -197,6 +213,13 @@ def settings() -> Settings:
     s.review_order = str(_get(raw, "review", "order", s.review_order))
     s.review_show_mnemonic_on_miss = bool(_get(raw, "review", "show_mnemonic_on_miss", True))
     s.review_audio_autoplay = bool(_get(raw, "review", "audio_autoplay", True))
+    s.voice_model = str(_get(raw, "voice", "model", "small"))
+    s.voice_device = str(_get(raw, "voice", "device", "auto"))
+    auto = _get(raw, "voice", "auto_submit", "correct")
+    s.voice_auto_submit = "always" if auto is True else "never" if auto is False else str(auto)
+    s.voice_auto_listen = bool(_get(raw, "voice", "auto_listen", False))
+    s.voice_silence_ms = int(_get(raw, "voice", "silence_ms", 700))
+    s.voice_input = str(_get(raw, "voice", "input", "") or "")
     s.lessons_batch_size = int(_get(raw, "lessons", "batch_size", 0))
     s.lessons_audio_autoplay = bool(_get(raw, "lessons", "audio_autoplay", True))
     s.images_mode = str(_get(raw, "images", "mode", "auto"))

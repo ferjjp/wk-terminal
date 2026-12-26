@@ -62,6 +62,7 @@ wk read article.txt   # experimental: colour a plain-text Japanese file (or stdi
 wk today              # "today 32/50 reviews · streak 4 · 80 due · 5 lessons" for scripts and status lines
 wk export stats       # CSV: per-item accuracy + leech score (also: sessions, items, reviews; -o file.csv)
 wk config             # write ~/.config/wanikani/config.toml with all defaults
+wk voice              # try spoken answers: checks the microphone and speech model, prints what it hears
 wk keys               # every action with its current key; rebind under [keys] in the config
 wk doctor             # what image protocol the terminal negotiates
 wk --images tgp       # force kitty graphics (auto | tgp | sixel | halfcell | unicode | none)
@@ -124,6 +125,7 @@ Type the answer and press `Enter`. Readings convert romaji to kana as you type:
 |---|---|
 | `Enter` | Check the answer, then continue |
 | `+` / `-` | Override the verdict: accept a rejected answer, or reject an accepted one (Double-Check) |
+| `F4` | Speak the answer instead of typing it (see [Spoken answers](#spoken-answers)) |
 | `F3` | Anki mode for this session: `Space` reveals the answer, `1` knew it, `2` didn't (`anki = true` in the config makes it the default) |
 | `Ctrl+Z` | Undo the last answer (until you continue) |
 | `F1` | Item details, after you answered |
@@ -229,6 +231,34 @@ For a due counter in the tmux status line:
 ```
 set -g status-right '#(wk due --format tmux) %H:%M'
 ```
+
+## Spoken answers
+
+Press `F4` on a review question and say the answer: Japanese for a reading, English for a
+meaning. Listening stops by itself after a short silence (`F4` again stops early, `Esc`
+cancels), the answer is written into the box, and it is submitted for you **only when it is
+right**. Anything else stays in the box with "heard: …", so a mishearing never costs you
+the item: press `Enter` to submit it anyway, or `F4` to say it again.
+
+Speech is recognised on your machine with [faster-whisper](https://github.com/SYSTRAN/faster-whisper);
+no audio leaves it. It is an optional extra:
+
+```sh
+uv tool install 'wk-terminal[voice]'        # CPU
+uv tool install 'wk-terminal[voice-cuda]'   # NVIDIA GPU on Linux (adds the CUDA libraries)
+wk voice                                    # say a word in each language and see what it hears
+```
+
+It records with `arecord` or `pw-record` on Linux and `ffmpeg` on macOS. The first use
+downloads the model. Options live under `[voice]` in the config: `model` (`small` by default,
+about 0.7 s per answer on a CPU; `large-v3` is noticeably more accurate if you have a GPU),
+`auto_submit` (`correct`, `always`, `never`), `auto_listen` to start listening on every
+question, `silence_ms`, and `input` for a specific microphone.
+
+Readings are transcribed in kana only, so numbers and kanji cannot sneak in, and spellings
+that sound identical are treated as the same answer (とーきょー is とうきょう). Expect roughly
+nine in ten single words to be heard correctly with `large-v3`; short words and vowel length
+(おれい vs おれ) are where it slips.
 
 ## Reading real text (experimental)
 

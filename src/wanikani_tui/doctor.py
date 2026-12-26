@@ -14,6 +14,13 @@ def run() -> int:
 
     print(f"os: {os_name()}   notifications: {notification_backend()}   audio player: {(player() or ['none'])[0]}")
     print(f"popup terminal: {default_terminal_command()}")
+    from . import voice
+    from .config import settings
+
+    v_ok, v_why = voice.available(settings().voice_input)
+    rec = voice.recorder_command(settings().voice_input)
+    print(f"voice answers: {'ready' if v_ok else 'off'} (model {settings().voice_model}, recorder {rec[0] if rec else 'none'})"
+          + ("" if v_ok else f"\n   {v_why}") + ("   try it: wk voice" if v_ok else ""))
 
     from textual_image import renderable
     from textual_image._terminal import get_cell_size

@@ -36,6 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_r.add_argument("--no-vocab", action="store_true", help="kanji only, skip vocabulary matching")
     p_r.add_argument("--summary", action="store_true", help="skip the highlighted text, print only the summary")
     sub.add_parser("today", help="one line: reviews done today, goal, streak, due")
+    p_v = sub.add_parser("voice", help="try spoken answers: checks the microphone and the speech model, prints what it hears")
+    p_v.add_argument("--lang", choices=["ja", "en", "both"], default="both")
     p_x = sub.add_parser("export", help="CSV export of your history")
     p_x.add_argument("what", choices=["sessions", "items", "reviews", "stats"],
                      help="sessions: one row per session · items: every answer you gave · reviews: WaniKani's review log · stats: per-item accuracy + leech score")
@@ -95,6 +97,15 @@ def _main(argv: list[str] | None = None) -> int:
         from .doctor import run
 
         return run()
+    if command == "voice":
+        from . import voice
+
+        try:
+            cfg = settings()
+        except RuntimeError as exc:
+            print(f"config error: {exc}", file=sys.stderr)
+            return 2
+        return voice.cli_test(cfg.voice_model, cfg.voice_device, cfg.voice_input, cfg.voice_silence_ms, args.lang)
 
     try:
         settings()

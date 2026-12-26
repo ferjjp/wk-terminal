@@ -26,6 +26,10 @@ Terminal client for WaniKani (Python 3.13, Textual 8, uv). Installed as the `wk`
 - `confusion.py` — "confused with" guess on a wrong answer (subject JSON is ASCII-escaped: match `json.dumps(kana)`)
 - `reader.py` — `wk read`: kanji/vocab highlighting by SRS stage + unknown lists · `attention.py` — GNOME idle time
   (org.gnome.Mutter.IdleMonitor) and DND (gsettings show-banners) for the daemon's `good_moment()`
+- `voice.py` — spoken answers (optional `voice` / `voice-cuda` extras): `Recorder` reads raw PCM from arecord/pw-record/
+  ffmpeg and stops on silence; `Transcriber` wraps faster-whisper, suppressing kanji+digit tokens for readings (do NOT
+  suppress the ~45k Latin tokens too: decoding drops from 0.15 s to 3 s); `reading_answer` / `meaning_variants` turn a
+  transcript into an answer. SessionScreen `action_voice` (F4) auto-submits only non-INCORRECT results. `wk voice` tests it.
 - `keys.py` — ACTIONS map (default key, where, what); every Binding goes through `key(action)`; `wk keys` lists them
 - `daemon.py` / `notify.py` — background sync + desktop notifications (D-Bus via jeepney on Linux; terminal-notifier
   on macOS) opening `wk pop` in a terminal window · `platform.py` — OS detection and defaults
@@ -58,5 +62,7 @@ Terminal client for WaniKani (Python 3.13, Textual 8, uv). Installed as the `wk`
 - `uv run python tests/pty_capture.py "r,a,enter" out.bin` — runs the app in a pty and lists kitty-graphics
   commands against painted placeholder cells; use this for any image bug before theorising
 - Set `WK_IMAGES=none|unicode` for headless runs.
+- `tests/drive5.py` drives spoken answers with a fake recorder/transcriber. Reinstalling the tool needs
+  `uv tool install --python 3.13 --editable '.[voice-cuda]' --reinstall` (uv otherwise picks 3.12 and fails).
 - `scripts/make_screenshots.py docs/` regenerates README images from a temp COPY of the cache (username → demo,
   read-only API stub); it fixes Rich's SVG `textLength` for CJK and composites the real kanji bitmaps.

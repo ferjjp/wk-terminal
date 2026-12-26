@@ -28,6 +28,17 @@ dependencies = [
     "wanakana-python>=1.2.2",
 ]
 
+[project.optional-dependencies]
+voice = [
+    "faster-whisper>=1.1.0",
+]
+# the same, plus the CUDA runtime libraries for an NVIDIA GPU (large download)
+voice-cuda = [
+    "faster-whisper>=1.1.0",
+    "nvidia-cublas-cu12; sys_platform == 'linux'",
+    "nvidia-cudnn-cu12>=9,<10; sys_platform == 'linux'",
+]
+
 [project.urls]
 Homepage = "https://github.com/ferjjp/wk-terminal"
 Repository = "https://github.com/ferjjp/wk-terminal"

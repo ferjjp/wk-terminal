@@ -1015,6 +1015,7 @@ class SessionScreen(Screen[list[Item]]):
         Binding(key("anki_correct"), "anki_correct", "Knew it", show=False),
         Binding(key("anki_incorrect"), "anki_incorrect", "Didn't know", show=False),
         Binding(key("anki_toggle"), "anki_toggle", "Anki mode", show=False),
+        Binding(key("voice"), "voice", "Speak", priority=True),  # a function key by default: safe to take before the box
         Binding("enter", "continue", "Continue", show=False),
         Binding(key("full_app"), "full_app", "Open full WaniKani"),
         Binding(key("audio").replace("a", "ctrl+a") if key("audio") == "a" else key("audio"), "audio", "Audio", show=False),
@@ -1034,6 +1035,9 @@ class SessionScreen(Screen[list[Item]]):
         self.awaiting = False
         self.anki = cfg.review_anki
         self.revealed = False
+        self.voice_state = "idle"      # idle | loading | listening | transcribing
+        self._recorder = None
+        self._voice_timer = None
         self.popup_done = 0
         self.popup_correct = 0
         self.last_answer: tuple[Item, Part, bool] | None = None
@@ -1103,7 +1107,16 @@ class SessionScreen(Screen[list[Item]]):
             box.placeholder = "Your response" if part is Part.MEANING else "答え"
             box.focus()
             self.query_one("#feedback", Static).update("")
+            if self.cfg.voice_auto_listen:
+                self.set_timer(0.6, self._auto_listen)
         self.update_status()
+
+    def _auto_listen(self) -> None:
+        if self.voice_state == "idle" and not self.awaiting and not self.anki and self.is_current:
+            from . import voice
+
+            if voice.available(self.cfg.voice_input)[0]:
+                self.action_voice()
 
     def load_more(self) -> None:
         """Popup: pull the next best item into a fresh queue and keep the session going."""
@@ -1167,20 +1180,147 @@ class SessionScreen(Screen[list[Item]]):
         if self.awaiting:
             self.next_prompt()
             return
+        if self.voice_state != "idle":
+            return
+        self._submit_text(event.value)
+
+    def _check(self, typed: str):
         item, part = self.current
         s = item.subject
-        typed = event.value
         if part is Part.MEANING:
-            result = check_meaning(typed, s)
-        else:
-            comps = self.wk.core.subjects(s.component_ids) if s.type == "vocabulary" and len(s.characters or "") == 1 else None
-            result = check_reading(typed, s, comps)
-        fb = self.query_one("#feedback", Static)
-        box = self.query_one("#answer", Input)
+            return check_meaning(typed, s)
+        comps = self.wk.core.subjects(s.component_ids) if s.type == "vocabulary" and len(s.characters or "") == 1 else None
+        return check_reading(typed, s, comps)
+
+    def _submit_text(self, typed: str) -> None:
+        item, part = self.current
+        result = self._check(typed)
         if result.verdict is Verdict.RETRY:
-            fb.update(Text(result.message, style="bold yellow"))
+            self.query_one("#feedback", Static).update(Text(result.message, style="bold yellow"))
             return
         self._apply_verdict(item, part, result.verdict is Verdict.CORRECT, typed, result)
+
+    # -- spoken answers ------------------------------------------------------
+
+    def on_unmount(self) -> None:
+        if self._recorder is not None:  # never leave the microphone open behind a closed screen
+            self._recorder.cancel()
+
+    def action_voice(self) -> None:
+        from . import voice
+
+        if self.voice_state == "listening" and self._recorder is not None:
+            self._recorder.stop()  # stop early: transcribe what was said so far
+            return
+        if self.voice_state != "idle" or self.awaiting or self.anki or not self.current:
+            return
+        ok, why = voice.available(self.cfg.voice_input)
+        if not ok:
+            self.notify(why, severity="warning", timeout=10)
+            return
+        item, part = self.current
+        self.voice_state = "loading"
+        self._voice_show()
+        self._voice_timer = self.set_interval(0.12, self._voice_show)
+        self._voice_worker(item, part)
+
+    def _voice_show(self) -> None:
+        if self.voice_state == "idle":
+            return
+        t = Text()
+        if self.voice_state == "loading":
+            t.append("loading the speech model…", style="dim")
+        elif self.voice_state == "listening":
+            rec = self._recorder
+            level = rec.level if rec else 0.0
+            t.append("● ", style="bold red")
+            t.append("listening  " if not (rec and rec.speaking) else "hearing you  ", style="bold")
+            t.append("▮" * int(level * 20), style="green")
+            t.append("▯" * (20 - int(level * 20)), style="dim")
+            t.append(f"\n{key('voice')} stop · {key('leave')} cancel", style="dim")
+        else:
+            t.append("transcribing…", style="dim")
+        self.query_one("#feedback", Static).update(t)
+
+    def _voice_reset(self, message: Text | str = "") -> None:
+        self.voice_state = "idle"
+        self._recorder = None
+        if self._voice_timer is not None:
+            self._voice_timer.stop()
+            self._voice_timer = None
+        self.query_one("#feedback", Static).update(message)
+
+    def _voice_cancel(self) -> None:
+        if self._recorder is not None:
+            self._recorder.cancel()
+        self._voice_reset(Text("voice cancelled", style="dim"))
+
+    @work(thread=True, group="voice", exclusive=True)
+    def _voice_worker(self, item: Item, part: Part) -> None:
+        from . import voice
+
+        cfg = self.cfg
+        call = self.app.call_from_thread
+        try:
+            transcriber = voice.get_transcriber(cfg.voice_model, cfg.voice_device)
+            transcriber.load()
+        except Exception as exc:  # noqa: BLE001
+            call(self._voice_reset, Text(f"speech model unavailable: {exc}", style="red"))
+            return
+        if self.voice_state != "loading":  # cancelled while the model was loading
+            return
+        rec = voice.Recorder(cfg.voice_input, silence_ms=cfg.voice_silence_ms)
+        self._recorder = rec
+        self.voice_state = "listening"
+        audio = rec.record()
+        if self.voice_state != "listening":
+            return
+        if audio is None:
+            msg = f"microphone problem: {rec.error}" if rec.error else f"didn't hear anything · {key('voice')} to try again"
+            call(self._voice_reset, Text(msg, style="yellow"))
+            return
+        self.voice_state = "transcribing"
+        try:
+            reading = part is Part.READING
+            text = transcriber.transcribe(audio, "ja" if reading else "en", kana_only=reading)
+        except Exception as exc:  # noqa: BLE001
+            call(self._voice_reset, Text(f"transcription failed: {exc}", style="red"))
+            return
+        call(self._voice_done, item, part, text)
+
+    def _voice_done(self, item: Item, part: Part, transcript: str) -> None:
+        from . import voice
+
+        if self.voice_state != "transcribing":
+            return
+        self._voice_reset()
+        if self.current != (item, part) or self.awaiting:
+            return
+        s = item.subject
+        if part is Part.READING:
+            answer = voice.reading_answer(transcript, [r["reading"] for r in s.readings])
+            if not answer or any(ch.isascii() and ch.isalnum() for ch in answer):
+                self.query_one("#feedback", Static).update(Text(f"didn't catch that · {key('voice')} to try again", style="yellow"))
+                return
+        else:
+            variants = voice.meaning_variants(transcript)
+            if not variants:
+                self.query_one("#feedback", Static).update(Text(f"didn't catch that · {key('voice')} to try again", style="yellow"))
+                return
+            # same-sounding spellings ("for" / "four"): take the one that is right, if any
+            answer = next((v for v in variants if check_meaning(v, s).verdict is Verdict.CORRECT), variants[0])
+        box = self.query_one("#answer", Input)
+        box.value = answer
+        box.cursor_position = len(answer)
+        mode = self.cfg.voice_auto_submit
+        verdict = self._check(answer).verdict
+        if mode == "always" or (mode == "correct" and verdict is not Verdict.INCORRECT):
+            self._submit_text(answer)
+            return
+        hint = Text("heard: ", style="dim")
+        hint.append(answer, style="bold")
+        hint.append(f"  ·  Enter to submit · {key('voice')} to say it again", style="dim")
+        self.query_one("#feedback", Static).update(hint)
 
     def _apply_verdict(self, item: Item, part: Part, correct: bool, typed: str, result=None, override: bool = False) -> None:
         s = item.subject
@@ -1495,6 +1635,9 @@ class SessionScreen(Screen[list[Item]]):
         show_parts(self, self.current[0].subject)
 
     def action_leave(self) -> None:
+        if self.voice_state != "idle":
+            self._voice_cancel()
+            return
         q = self.queue
         if self.mode == "study":
             self.wk.core.end_session()
