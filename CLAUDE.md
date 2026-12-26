@@ -29,7 +29,8 @@ Terminal client for WaniKani (Python 3.13, Textual 8, uv). Installed as the `wk`
 - `voice.py` — spoken answers (optional `voice` / `voice-cuda` extras): `Recorder` reads raw PCM from arecord/pw-record/
   ffmpeg and stops on silence; `Transcriber` wraps faster-whisper, suppressing kanji+digit tokens for readings (do NOT
   suppress the ~45k Latin tokens too: decoding drops from 0.15 s to 3 s); `reading_answer` / `meaning_variants` turn a
-  transcript into an answer. SessionScreen `action_voice` (F4) auto-submits only non-INCORRECT results. `wk voice` tests it.
+  transcript into an answer; `Transcriber.alternatives` (n-best via ctranslate2 `generate`) rescues short readings
+  when the first guess is not an accepted reading (`[voice] alternatives`). SessionScreen `action_voice` (F4) auto-submits only non-INCORRECT results. `wk voice` tests it.
 - `keys.py` — ACTIONS map (default key, where, what); every Binding goes through `key(action)`; `wk keys` lists them
 - `daemon.py` / `notify.py` — background sync + desktop notifications (D-Bus via jeepney on Linux; terminal-notifier
   on macOS) opening `wk pop` in a terminal window · `platform.py` — OS detection and defaults

@@ -253,7 +253,12 @@ It records with `arecord` or `pw-record` on Linux and `ffmpeg` on macOS. The fir
 downloads the model. Options live under `[voice]` in the config: `model` (`small` by default,
 about 0.7 s per answer on a CPU; `large-v3` is noticeably more accurate if you have a GPU),
 `auto_submit` (`correct`, `always`, `never`), `auto_listen` to start listening on every
-question, `silence_ms`, and `input` for a specific microphone.
+question, `silence_ms`, `input` for a specific microphone, and `alternatives`.
+
+Short readings (き, ひ, こ, と) are the hardest to hear. For readings, a correct answer among the model's
+top `alternatives` guesses (default 5) is accepted, which on WaniKani's own recordings takes `large-v3`
+from 92% to 98% heard right. The cost is that a near-miss you actually said wrong can occasionally pass;
+set `alternatives = 1` to count only the first guess.
 
 Readings are transcribed in kana only, so numbers and kanji cannot sneak in, and spellings
 that sound identical are treated as the same answer (とーきょー is とうきょう). Expect roughly

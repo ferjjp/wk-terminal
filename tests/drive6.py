@@ -44,6 +44,8 @@ class FakeTranscriber:
     def transcribe(self, audio, lang, kana_only=False):
         SAY["lang"] = (lang, kana_only)
         return SAY["text"]
+    def alternatives(self, audio, n=5):
+        return SAY.get("alts", [])[:n]
 
 
 voice.available = lambda device="": (True, "")
@@ -87,6 +89,18 @@ async def main() -> None:
         print("misheard -> waits:", scr.query_one("#feedback", Static).visual.plain[:70])
         await pilot.press("enter"); await pilot.pause()   # the user confirms it anyway
         assert scr.awaiting and it.wrong[Part.READING] == 1
+        scr.dismiss([]); await pilot.pause()
+        # first guess wrong but the right reading is among the runner-up guesses -> accepted
+        it = item(Part.READING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()
+        SAY["alts"] = ["つい。", "すい。", "つい"]
+        settings().voice_alternatives = 1   # first guess only: it waits
+        await speak(pilot, scr, "つい。")
+        assert not scr.awaiting and scr.query_one("#answer", Input).value == "つい"
+        settings().voice_alternatives = 5
+        await speak(pilot, scr, "つい。")
+        assert scr.awaiting and it.wrong[Part.READING] == 0 and scr.query_one("#answer", Input).value == "すい", scr.query_one("#answer", Input).value
+        print("runner-up guess is right -> submitted; with alternatives = 1 it waits")
+        SAY["alts"] = []
         scr.dismiss([]); await pilot.pause()
         # meaning in English, homophone fixed up
         it = item(Part.MEANING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()

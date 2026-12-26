@@ -94,6 +94,8 @@ auto_submit = "correct"      # correct: submit by itself only when what it heard
 auto_listen = false          # start listening as soon as each question appears
 silence_ms = 700             # stop listening after this much silence
 input = ""                   # microphone device for the recorder ("" = system default)
+alternatives = 5             # readings: also accept a correct answer among the model's top N guesses (short
+                             # words like き / ひ are easily misheard); 1 = only its first guess counts
 
 [lessons]
 batch_size = 0               # 0 = use your WaniKani preference
@@ -162,6 +164,7 @@ class Settings:
     voice_auto_listen: bool = False
     voice_silence_ms: int = 700
     voice_input: str = ""
+    voice_alternatives: int = 5
     lessons_batch_size: int = 0
     lessons_audio_autoplay: bool = True
     images_mode: str = "auto"
@@ -220,6 +223,7 @@ def settings() -> Settings:
     s.voice_auto_listen = bool(_get(raw, "voice", "auto_listen", False))
     s.voice_silence_ms = int(_get(raw, "voice", "silence_ms", 700))
     s.voice_input = str(_get(raw, "voice", "input", "") or "")
+    s.voice_alternatives = max(1, min(10, int(_get(raw, "voice", "alternatives", 5))))
     s.lessons_batch_size = int(_get(raw, "lessons", "batch_size", 0))
     s.lessons_audio_autoplay = bool(_get(raw, "lessons", "audio_autoplay", True))
     s.images_mode = str(_get(raw, "images", "mode", "auto"))

@@ -271,6 +271,26 @@ class Transcriber:
         kept = [seg for seg in segments if not (seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.5) and seg.avg_logprob > -1.2]
         return "".join(seg.text for seg in kept).strip()
 
+    def alternatives(self, audio: Any, n: int = 5) -> list[str]:
+        """The model's n best kana spellings for a take, best first. One-syllable answers (き/ひ, こ/ご, と/とう)
+        are often its second or third guess, so the caller may accept a correct reading found here."""
+        self.load()
+        from faster_whisper.tokenizer import Tokenizer
+        from faster_whisper.transcribe import pad_or_trim
+
+        m = self._model
+        tok = Tokenizer(m.hf_tokenizer, m.model.is_multilingual, task="transcribe", language="ja")
+        prompt = m.get_prompt(tok, tok.encode(" " + KANA_PROMPT), without_timestamps=True)
+        features = pad_or_trim(m.feature_extractor(audio)[:, : m.feature_extractor.nb_max_frames])
+        result = m.model.generate(m.encode(features), [prompt], beam_size=max(5, n), num_hypotheses=n, return_scores=True,
+                                  suppress_tokens=[-1] + self._non_kana_token_ids(), max_length=len(prompt) + 32)[0]
+        out: list[str] = []
+        for ids in result.sequences_ids:
+            text = tok.decode([i for i in ids if i < tok.eot]).strip()
+            if text and text not in out:
+                out.append(text)
+        return out
+
 
 # style only (single words, written in kana); deliberately unrelated to any answer
 KANA_PROMPT = "たんご。ひらがな。かたかな。よみかた。"
@@ -405,6 +425,10 @@ def cli_test(model: str, device: str, input_device: str, silence_ms: int, lang: 
         t0 = time.time()
         text = tr.transcribe(audio, lg, kana_only=(lg == "ja"))
         shown = to_hiragana(text) if lg == "ja" else (meaning_variants(text) or [""])[0]
+        if lg == "ja" and shown:
+            others = list(dict.fromkeys(h for h in map(to_hiragana, tr.alternatives(audio)) if h and h != shown))
+            if others:
+                shown += f"   (also considered: {' '.join(others)})"
         took = f"{len(audio) / RATE:.1f} s of audio, transcribed in {time.time() - t0:.2f} s"
         print(f"  heard: {shown}   ({took})" if shown else f"  sound, but no clear words ({took})")
     return 0

@@ -1292,9 +1292,16 @@ class SessionScreen(Screen[list[Item]]):
         except Exception as exc:  # noqa: BLE001
             call(self._voice_reset, Text(f"transcription failed: {exc}", style="red"))
             return
-        call(self._voice_done, item, part, text)
+        others: list[str] = []
+        accepted = item.subject.accepted_readings
+        if reading and text and cfg.voice_alternatives > 1 and voice.reading_answer(text, accepted) not in accepted:
+            try:  # short readings are often the model's second or third guess
+                others = transcriber.alternatives(audio, cfg.voice_alternatives)
+            except Exception:  # noqa: BLE001
+                others = []
+        call(self._voice_done, item, part, text, others)
 
-    def _voice_done(self, item: Item, part: Part, transcript: str) -> None:
+    def _voice_done(self, item: Item, part: Part, transcript: str, others: list[str] | None = None) -> None:
         from . import voice
 
         if self.voice_state != "transcribing":
@@ -1308,6 +1315,12 @@ class SessionScreen(Screen[list[Item]]):
             if not answer or any(ch.isascii() and ch.isalnum() for ch in answer):
                 self.query_one("#feedback", Static).update(Text(f"didn't catch that · {key('voice')} to try again", style="yellow"))
                 return
+            if self._check(answer).verdict is not Verdict.CORRECT:
+                for other in others or []:
+                    guess = voice.reading_answer(other, s.accepted_readings)
+                    if guess and self._check(guess).verdict is Verdict.CORRECT:
+                        answer = guess
+                        break
         else:
             variants = voice.meaning_variants(transcript)
             if not variants:
