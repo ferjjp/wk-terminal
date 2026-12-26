@@ -1,114 +1,75 @@
-"""Headless drive: spoken answers (F4) with a fake recorder and transcriber."""
-
-from __future__ import annotations
-
-import asyncio
-import os
-import sys
-import tempfile
+"""Headless drive of the parts modal: item screen, review session (gated before answering), lessons."""
+import asyncio, os, sys, tempfile
 from pathlib import Path
 
-os.environ.setdefault("WK_IMAGES", "none")
+os.environ.setdefault("WK_IMAGES", "unicode")
 os.environ["XDG_DATA_HOME"] = tempfile.mkdtemp(prefix="wk-drive-")
 sys.path.insert(0, str(Path(__file__).parent))
-
+import resvg_py
 from fixtures import FakeAPI, build_db
-from textual.widgets import Input, Static
-from wanikani_tui import voice
 from wanikani_tui.app import WKApp
-from wanikani_tui.config import settings
 from wanikani_tui.core import Core
-from wanikani_tui.models import Assignment
-from wanikani_tui.screens import SessionScreen
-from wanikani_tui.session import Item, Part
+from wanikani_tui.screens import PartsScreen, SessionScreen, SubjectScreen
+from wanikani_tui.session import Part
 
-SAY = {"text": "", "audio": object(), "delay": 0.2}
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "."); OUT.mkdir(parents=True, exist_ok=True)
 
+def shot(app, name):
+    (OUT / f"{name}.png").write_bytes(resvg_py.svg_to_bytes(svg_string=app.export_screenshot(), width=1400))
 
-class FakeRecorder:
-    def __init__(self, *a, **k):
-        self.level, self.speaking, self.error, self._stop = 0.3, True, "", False
-    def stop(self): self._stop = True
-    def cancel(self): self._stop = True; SAY["cancelled"] = True
-    def record(self):
-        import time
-        t = time.time()
-        while time.time() - t < SAY["delay"] and not self._stop:
-            time.sleep(0.02)
-        return None if SAY.get("cancelled") else SAY["audio"]
-
-
-class FakeTranscriber:
-    device = "fake"
-    def load(self): pass
-    def transcribe(self, audio, lang, kana_only=False):
-        SAY["lang"] = (lang, kana_only)
-        return SAY["text"]
-
-
-voice.available = lambda device="": (True, "")
-voice.Recorder = FakeRecorder
-voice.get_transcriber = lambda model, device: FakeTranscriber()
-
-
-async def speak(pilot, scr, text, delay=0.2):
-    SAY.update(text=text, delay=delay); SAY.pop("cancelled", None)
-    await pilot.press("f4")
-    for _ in range(60):
-        await pilot.pause(0.05)
-        if scr.voice_state == "idle":
-            break
-
-
-async def main() -> None:
-    db = build_db(":memory:"); core = Core(FakeAPI(), db)
-    water = core.subject(10)   # kanji 水: すい accepted, みず is the other reading
-    def item(part):
-        it = Item.build(water, Assignment(110, {"subject_id": 10, "srs_stage": 3})); it.need = {part}; return it
-    settings().voice_auto_submit = "correct"
+async def main():
+    core = Core(FakeAPI(), build_db(":memory:"))
     app = WKApp(core, skip_sync=True)
-    async with app.run_test(size=(100, 30)) as pilot:
+    async with app.run_test(size=(120, 44)) as pilot:
         await pilot.pause()
-        # reading, heard correctly in katakana with punctuation -> auto-submitted as correct
-        it = item(Part.READING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()
-        await speak(pilot, scr, "スイ。")
-        assert SAY["lang"] == ("ja", True)
-        assert scr.awaiting and it.wrong[Part.READING] == 0 and scr.query_one("#answer", Input).value == "すい", (scr.awaiting, scr.query_one("#answer", Input).value)
-        print("reading heard right -> submitted:", scr.query_one("#feedback", Static).visual.plain.splitlines()[0])
-        scr.dismiss([]); await pilot.pause()
-        # the other reading -> the usual retry hint, no penalty
-        it = item(Part.READING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()
-        await speak(pilot, scr, "みず")
-        assert not scr.awaiting and it.wrong[Part.READING] == 0
-        print("other reading -> retry hint:", scr.query_one("#feedback", Static).visual.plain[:60])
-        # a mishearing -> stays in the box, not counted
-        await speak(pilot, scr, "かわ")
-        assert not scr.awaiting and it.wrong[Part.READING] == 0 and scr.query_one("#answer", Input).value == "かわ"
-        print("misheard -> waits:", scr.query_one("#feedback", Static).visual.plain[:70])
-        await pilot.press("enter"); await pilot.pause()   # the user confirms it anyway
-        assert scr.awaiting and it.wrong[Part.READING] == 1
-        scr.dismiss([]); await pilot.pause()
-        # meaning in English, homophone fixed up
-        it = item(Part.MEANING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()
-        await speak(pilot, scr, " Water.")
-        assert SAY["lang"] == ("en", False) and scr.awaiting and it.wrong[Part.MEANING] == 0
-        print("meaning heard right -> submitted")
-        scr.dismiss([]); await pilot.pause()
-        # Esc while listening cancels the recording instead of leaving the session
-        it = item(Part.MEANING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()
-        SAY.update(text="water", delay=3.0); SAY.pop("cancelled", None)
-        await pilot.press("f4"); await pilot.pause(0.3)
-        assert scr.voice_state == "listening", scr.voice_state
-        meter = scr.query_one("#feedback", Static).visual.plain
-        await pilot.press("escape"); await pilot.pause(0.3)
-        assert scr.voice_state == "idle" and app.screen is scr and not scr.awaiting
-        print("listening shows:", meter.splitlines()[0][:40], "| esc cancels, session stays open")
-        # auto_submit = never
-        settings().voice_auto_submit = "never"
-        await speak(pilot, scr, "water")
-        assert not scr.awaiting and scr.query_one("#answer", Input).value == "water"
-        print("auto_submit never -> waits for Enter")
-        settings().voice_auto_submit = "correct"
-
+        # item screen: vocabulary 新聞 -> kanji
+        app.push_screen(SubjectScreen(core.subject(21))); await pilot.pause(0.5)
+        await pilot.press("c"); await pilot.pause(0.3)
+        assert isinstance(app.screen, PartsScreen), type(app.screen)
+        shot(app, "parts-vocab")
+        await pilot.press("1"); await pilot.pause(0.5)
+        assert isinstance(app.screen, SubjectScreen) and app.screen.subject.id == 10, app.screen
+        # kanji 水 -> radicals, c toggles closed
+        await pilot.press("c"); await pilot.pause(0.3)
+        assert isinstance(app.screen, PartsScreen) and len(app.screen.parts) == 2
+        shot(app, "parts-kanji")
+        await pilot.press("c"); await pilot.pause(0.3)
+        assert isinstance(app.screen, SubjectScreen)
+        # radical: nothing to show
+        app.push_screen(SubjectScreen(core.subject(1))); await pilot.pause(0.5)
+        await pilot.press("c"); await pilot.pause(0.3)
+        assert isinstance(app.screen, SubjectScreen)
+        for _ in range(3):
+            await pilot.press("escape"); await pilot.pause(0.2)
+        # review: typing c goes into the box; after the verdict it opens the parts
+        await pilot.press("r"); await pilot.pause(0.5)
+        scr = app.screen; assert isinstance(scr, SessionScreen), type(scr)
+        seen = False
+        for _ in range(40):
+            if not isinstance(app.screen, SessionScreen):
+                break
+            item, part = scr.current
+            s = item.subject
+            if part is Part.MEANING and s.component_ids:
+                await pilot.press("c"); await pilot.pause()
+                assert isinstance(app.screen, SessionScreen) and scr.query_one("#answer").value == "c", scr.query_one("#answer").value
+                await pilot.press("backspace")
+            ans = s.accepted_meanings[0] if part is Part.MEANING else {"すい": "sui", "いち": "ichi", "みず": "mizu", "しんぶん": "shinnbunn", "にん": "ninn"}.get(s.accepted_readings[0], "a")
+            await pilot.press(*list(ans), "enter"); await pilot.pause(0.2)
+            if part is Part.MEANING and s.component_ids and not seen and scr.awaiting:
+                fb = str(scr.query_one("#feedback").render())
+                assert "c parts" in fb, fb
+                shot(app, "review-feedback")
+                await pilot.press("c"); await pilot.pause(0.3)
+                assert isinstance(app.screen, PartsScreen), type(app.screen)
+                shot(app, "review-parts")
+                await pilot.press("escape"); await pilot.pause(0.3)
+                assert isinstance(app.screen, SessionScreen)
+                seen = True
+                print("feedback:", fb.splitlines()[:3])
+            if isinstance(app.screen, SessionScreen) and scr.awaiting:
+                await pilot.press("enter"); await pilot.pause(0.2)
+        assert seen
+        print("parts modal ok")
 
 asyncio.run(main())

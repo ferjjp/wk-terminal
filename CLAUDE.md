@@ -62,7 +62,7 @@ Terminal client for WaniKani (Python 3.13, Textual 8, uv). Installed as the `wk`
 - `uv run python tests/pty_capture.py "r,a,enter" out.bin` — runs the app in a pty and lists kitty-graphics
   commands against painted placeholder cells; use this for any image bug before theorising
 - Set `WK_IMAGES=none|unicode` for headless runs.
-- `tests/drive5.py` drives spoken answers with a fake recorder/transcriber. Reinstalling the tool needs
+- `tests/drive6.py` drives spoken answers with a fake recorder/transcriber. Reinstalling the tool needs
   `uv tool install --python 3.13 --editable '.[voice-cuda]' --reinstall` (uv otherwise picks 3.12 and fails).
 - `scripts/make_screenshots.py docs/` regenerates README images from a temp COPY of the cache (username → demo,
   read-only API stub); it fixes Rich's SVG `textLength` for CJK and composites the real kanji bitmaps.
