@@ -176,15 +176,6 @@ class SubjectDetail(VerticalScroll):
                 parts.append(f"reading {100 * rc // (rc + ri)}%")
             if parts:
                 meta.append("   accuracy: " + ", ".join(parts), style="dim")
-        hints = []
-        if s.audio_urls:
-            hints.append(f"[{key('audio')}] audio")
-        if any(0x4E00 <= ord(c) <= 0x9FFF for c in (s.characters or "")):
-            hints.append(f"[{key('strokes')}] stroke order")
-        if s.component_ids:
-            hints.append(f"[{key('parts')}] parts")
-        hints += [f"[{key('synonym')}] add synonym", f"[{key('note')}] note", f"[{key('related')}] related", f"[{key('open')}] browser"]
-        meta.append("\n" + "  ".join(hints), style="dim")
 
         with Horizontal(id="head"):
             yield CharDisplay(s, fetch=core.fetch_bytes, rows=app.image_rows())
@@ -785,7 +776,7 @@ class SubjectScreen(Screen[None]):
 
 class BrowseScreen(Screen[None]):
     DEFAULT_CSS = """
-    BrowseScreen #levels { width: 14; border-right: solid $secondary; }
+    BrowseScreen #levels { width: 17; border-right: solid $secondary; }
     BrowseScreen #table { width: 1fr; }
     BrowseScreen #search { display: none; dock: top; }
     BrowseScreen #search.shown { display: block; }
@@ -795,14 +786,15 @@ class BrowseScreen(Screen[None]):
         Binding(key("search"), "search", "Search"),
         Binding(key("type_filter"), "cycle_type", "Type"),
         Binding(key("filter"), "cycle_filter", "Filter"),
-        Binding(key("study"), "study", "Study these"),
+        Binding(key("study"), "study", "Study"),
+        Binding("tab", "app.focus_next", "Levels ⇄ items"),
     ]
     TYPE_FILTERS = [None, ("radical",), ("kanji",), ("vocabulary", "kana_vocabulary")]
     FILTERS = ["all", "due", "leech", "apprentice", "guru", "master", "enlightened", "burned"]
 
     def __init__(self, level: int, max_level: int = 60, flt: str = "all") -> None:
         super().__init__()
-        self.level = level
+        self.level = level  # starts on the user's own level (marked ● in the list), then follows the highlight
         self.max_level = max_level
         self.type_idx = 0
         self.filter_idx = self.FILTERS.index(flt) if flt in self.FILTERS else 0
@@ -816,7 +808,7 @@ class BrowseScreen(Screen[None]):
         yield Header()
         yield Input(placeholder="Search characters, meaning or slug… (Enter to search, Esc to close)", id="search")
         with Horizontal():
-            yield OptionList(*[Option(f"Level {n}", id=f"L{n}") for n in range(1, self.max_level + 1)], id="levels")
+            yield OptionList(*[Option(f"Level {n}" + (" ●" if n == self.level else ""), id=f"L{n}") for n in range(1, self.max_level + 1)], id="levels")
             yield DataTable(id="table", cursor_type="row", zebra_stripes=True)
         yield Footer()
 
@@ -1005,7 +997,9 @@ class SessionScreen(Screen[list[Item]]):
     SessionScreen.compact #feedback { min-height: 1; padding: 0 1; }
     """
     BINDINGS = [
-        Binding(key("leave"), "leave", "Wrap up / quit"),
+        Binding(key("full_app"), "full_app", "Full app"),  # popup only (check_action); first so a narrow window keeps it
+        Binding(key("leave"), "wrap_up", "Wrap up"),  # same key twice: check_action enables whichever applies
+        Binding(key("leave"), "leave", "Quit"),
         Binding(key("info"), "info", "Info"),
         Binding(key("parts"), "parts", "Parts", show=False),  # a letter: only reaches us once the answer box is disabled
         Binding(key("undo"), "undo", "Undo"),
@@ -1016,10 +1010,9 @@ class SessionScreen(Screen[list[Item]]):
         Binding(key("anki_reveal"), "anki_reveal", "Reveal", show=False),
         Binding(key("anki_correct"), "anki_correct", "Knew it", show=False),
         Binding(key("anki_incorrect"), "anki_incorrect", "Didn't know", show=False),
-        Binding(key("anki_toggle"), "anki_toggle", "Anki mode"),
+        Binding(key("anki_toggle"), "anki_toggle", "Anki"),
         Binding(key("voice"), "voice", "Speak", priority=True),  # a function key by default: safe to take before the box
         Binding("enter", "continue", "Continue", show=False),
-        Binding(key("full_app"), "full_app", "Open full WaniKani"),
         Binding(key("audio").replace("a", "ctrl+a") if key("audio") == "a" else key("audio"), "audio", "Audio", show=False),
     ]
 
@@ -1160,11 +1153,14 @@ class SessionScreen(Screen[list[Item]]):
             done_all = self.popup_done + done
             more = f" · {total_due - done} more due" if total_due - done > 0 else ""
             self.query_one("#status", Static).update(
-                f"Quick review · {done_all} done{more}   [F2 open full WaniKani · {key('leave')} close]"
+                f"Quick review · {done_all} done{more}"
             )
+            self.refresh_bindings()
             return
-        keys = f"[{key('info')} info · {key('undo')} undo · {key('leave')} {'quit' if self.popup else 'wrap up'}]"
-        self.query_one("#status", Static).update(f"Remaining {q.remaining}   Done {done}/{q.total}   Accuracy {acc}{extra}   {keys}")
+        if q.wrapping_up:
+            extra = f"  · wrapping up ({key('leave')} again quits)"
+        self.query_one("#status", Static).update(f"Remaining {q.remaining}   Done {done}/{q.total}   Accuracy {acc}{extra}")
+        self.refresh_bindings()
 
     @on(Input.Changed, "#answer")
     def _changed(self, event: Input.Changed) -> None:
@@ -1632,8 +1628,21 @@ class SessionScreen(Screen[list[Item]]):
         if self.current and self.awaiting:
             self.wk.play_audio(self.current[0].subject)
 
+    def _can_wrap_up(self) -> bool:
+        q = self.queue
+        return self.mode == "review" and not self.popup and not q.wrapping_up and bool(q.pending) and self.voice_state == "idle"
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        return self.popup if action == "full_app" else True  # the full app is only a destination from the popup
+        if action == "full_app":
+            return self.popup  # the full app is only a destination from the popup
+        if action == "wrap_up":
+            return self._can_wrap_up()
+        if action == "leave":
+            return not self._can_wrap_up()
+        return True
+
+    def action_wrap_up(self) -> None:
+        self.action_leave()
 
     def action_full_app(self) -> None:
         self.flush_submit(blocking=True)
@@ -1797,7 +1806,7 @@ class LessonPickerScreen(Screen[list[Item] | None]):
     def compose(self) -> ComposeResult:
         yield Header()
         yield _PickTable(cursor_type="row", zebra_stripes=True)
-        yield Static("Space or click select · a all/none · t type filter · Enter start selected", id="hint")
+        yield Static("Enter starts the ticked lessons, or the highlighted one when none are ticked", id="hint")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -1880,7 +1889,7 @@ class LessonScreen(Screen[None]):
         Binding(key("audio"), "audio", "Audio"),
         Binding(key("strokes"), "strokes", "Strokes"),
         Binding(key("parts"), "parts", "Parts"),
-        Binding(key("full_app"), "full_app", "Open full WaniKani"),
+        Binding(key("full_app"), "full_app", "Full app"),
         Binding(key("leave"), "leave", "Quit lessons"),
     ] + ([Binding("l", "next", "Next", show=False), Binding("h", "prev", "Previous", show=False)] if _vim() else [])
 
@@ -1920,7 +1929,7 @@ class LessonScreen(Screen[None]):
             nav.append("‹ previous", style=Style(bold=True, underline=True, meta={"@click": "screen.prev"}))
             nav.append("   ")
         nav.append("start quiz ›" if last else "next ›", style=Style(bold=True, underline=True, meta={"@click": "screen.next"}))
-        nav.append("   ←/→ or Enter" + ("   F2 open full WaniKani" if self.popup else ""), style="dim")
+        nav.append("   ←/→ or Enter" + "", style="dim")
         self.query_one("#nav", Static).update(nav)
         if s.is_vocab and s.audio_urls and settings().lessons_audio_autoplay:
             self.wk.play_audio(s)

@@ -45,12 +45,12 @@ class DashboardScreen(Screen[None]):
     BINDINGS = [
         Binding(key("reviews"), "reviews", "Reviews"),
         Binding(key("lessons"), "lessons", "Lessons"),
-        Binding(key("pick_lessons"), "pick_lessons", "Pick lessons"),
+        Binding(key("pick_lessons"), "pick_lessons", "Pick"),
         Binding(key("browse"), "browse", "Browse"),
-        Binding(key("leeches"), "leeches", "Leeches"),
-        Binding(key("study"), "study", "Self-study"),
+        Binding(key("leeches"), "leeches", "Leeches", show=False),  # the page itself says so when there are any
+        Binding(key("study"), "study", "Study"),
         Binding(key("stats"), "stats", "Stats"),
-        Binding(key("sync"), "sync", "Sync"),
+        Binding(key("sync"), "sync", "Sync", show=False),  # offered on the sync status line instead
         Binding(key("quit"), "app.quit", "Quit"),
         Binding(key("back"), "app.quit", "Quit", show=False),  # Esc on the dashboard = quit, like every other screen's "back"
     ] + ([Binding(key("scroll_down"), "scroll_down", "Down", show=False), Binding(key("scroll_up"), "scroll_up", "Up", show=False)] if settings().ui_vim_keys else [])
@@ -113,10 +113,6 @@ class DashboardScreen(Screen[None]):
         leeches = len(db.leeches())
         if leeches:
             act.append(f"\n{leeches} leech(es)  [{key('leeches')}] to see them", style="dim")
-        act.append(
-            f"\n\n[{key('reviews')}] reviews  [{key('lessons')}] lessons  [{key('pick_lessons')}] pick lessons  [{key('browse')}] browse"
-            f"  [{key('study')}] self-study  [{key('stats')}] stats  [{key('sync')}] sync  [{key('quit')}] quit", style="dim",
-        )
         self.query_one("#actions", Static).update(act)
 
         prog = Text()
@@ -179,7 +175,7 @@ class DashboardScreen(Screen[None]):
         self.query_one("#forecast", Panel).update(fc)
 
         last = db.get_meta("last_sync")
-        self.query_one("#sync", Static).update(f"last sync: {last[:16].replace('T', ' ') + ' UTC' if last else 'never'}")
+        self.query_one("#sync", Static).update(f"last sync: {last[:16].replace('T', ' ') + ' UTC' if last else 'never'}  ·  {key('sync')} to sync now")
 
     # -- actions -------------------------------------------------------------
 
@@ -284,6 +280,10 @@ class StatsScreen(Screen[None]):
         total = sum(v[0] for v in per_day.values())
         correct = sum(v[1] for v in per_day.values())
         days = len([1 for v in per_day.values() if v[0]])
+        heat.append("\n    fewer ", style="dim")
+        for colour in self.LEVELS:
+            heat.append("■ ", style=colour)
+        heat.append(f"more reviews that day (brightest = {maxn}, your busiest)" if total else "more reviews that day", style="dim")
         heat.append(f"\n{total} reviews on {days} days" + (f" · {100 * correct // total}% fully correct" if total else ""), style="dim")
         heat.append("\ncounts reviews done in wk-terminal; WaniKani's API does not expose review history", style="dim italic")
         self.query_one("#heat", Panel).update(heat)
