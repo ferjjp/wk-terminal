@@ -1012,6 +1012,7 @@ class SessionScreen(Screen[list[Item]]):
         Binding(key("anki_incorrect"), "anki_incorrect", "Didn't know", show=False),
         Binding(key("anki_toggle"), "anki_toggle", "Anki"),
         Binding(key("voice"), "voice", "Speak", priority=True),  # a function key by default: safe to take before the box
+        Binding(key("voice_mode"), "voice_mode", "Voice mode", priority=True),
         Binding("enter", "continue", "Continue", show=False),
         Binding(key("audio").replace("a", "ctrl+a") if key("audio") == "a" else key("audio"), "audio", "Audio", show=False),
     ]
@@ -1031,6 +1032,7 @@ class SessionScreen(Screen[list[Item]]):
         self.anki = cfg.review_anki
         self.revealed = False
         self.voice_state = "idle"      # idle | loading | listening | transcribing
+        self.voice_mode = cfg.voice_auto_listen  # listen on every question; the voice_mode key switches it for the session
         self._recorder = None
         self._voice_timer = None
         self.popup_done = 0
@@ -1102,7 +1104,7 @@ class SessionScreen(Screen[list[Item]]):
             box.placeholder = "Your response" if part is Part.MEANING else "答え"
             box.focus()
             self.query_one("#feedback", Static).update("")
-            if self.cfg.voice_auto_listen:
+            if self.voice_mode:
                 self.set_timer(0.6, self._auto_listen)
         self.update_status()
 
@@ -1153,12 +1155,14 @@ class SessionScreen(Screen[list[Item]]):
             done_all = self.popup_done + done
             more = f" · {total_due - done} more due" if total_due - done > 0 else ""
             self.query_one("#status", Static).update(
-                f"Quick review · {done_all} done{more}"
+                f"Quick review · {done_all} done{more}" + ("  · ● voice mode" if self.voice_mode else "")
             )
             self.refresh_bindings()
             return
         if q.wrapping_up:
             extra = f"  · wrapping up ({key('leave')} again quits)"
+        if self.voice_mode:
+            extra += f"  · ● voice mode ({key('voice_mode')} off)"
         self.query_one("#status", Static).update(f"Remaining {q.remaining}   Done {done}/{q.total}   Accuracy {acc}{extra}")
         self.refresh_bindings()
 
@@ -1243,6 +1247,30 @@ class SessionScreen(Screen[list[Item]]):
         else:
             t.append("transcribing…", style="dim")
         self.query_one("#feedback", Static).update(t)
+
+    def action_voice_mode(self) -> None:
+        from . import voice
+
+        if not self.voice_mode:
+            ok, why = voice.available(self.cfg.voice_input)
+            if not ok:
+                self.notify(why, severity="warning", timeout=10)
+                return
+        self.voice_mode = not self.voice_mode
+        if self.voice_mode:
+            note = "Voice mode on: it listens on every question"
+            self.notify(note + (" (once Anki mode is off)" if self.anki else f" · {key('voice_mode')} switches it off"))
+            self._auto_listen()
+        else:
+            self.notify("Voice mode off")
+            if self.voice_state != "idle":
+                self._voice_cancel()
+        self.update_status()
+
+    def _voice_continue(self, answered: object) -> None:
+        """Voice mode: move on by itself after a spoken answer that was right, so no key is needed between items."""
+        if self.voice_mode and self.awaiting and self.last_answer is answered and self.is_current:
+            self.next_prompt()
 
     def _voice_reset(self, message: Text | str = "") -> None:
         self.voice_state = "idle"
@@ -1331,6 +1359,10 @@ class SessionScreen(Screen[list[Item]]):
         verdict = self._check(answer).verdict
         if mode == "always" or (mode == "correct" and verdict is not Verdict.INCORRECT):
             self._submit_text(answer)
+            pause = self.cfg.voice_auto_continue
+            if self.voice_mode and pause > 0 and self.awaiting and self.last_answer and self.last_answer[2]:
+                answered = self.last_answer
+                self.set_timer(pause, lambda: self._voice_continue(answered))
             return
         hint = Text("heard: ", style="dim")
         hint.append(answer, style="bold")

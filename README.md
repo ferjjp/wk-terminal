@@ -126,6 +126,7 @@ Type the answer and press `Enter`. Readings convert romaji to kana as you type:
 | `Enter` | Check the answer, then continue |
 | `+` / `-` | Override the verdict: accept a rejected answer, or reject an accepted one (Double-Check) |
 | `F4` | Speak the answer instead of typing it (see [Spoken answers](#spoken-answers)) |
+| `F5` | Voice mode on/off: listen on every question without pressing `F4` |
 | `F3` | Anki mode for this session: `Space` reveals the answer, `1` knew it, `2` didn't (`anki = true` in the config makes it the default) |
 | `Ctrl+Z` | Undo the last answer (until you continue) |
 | `F1` | Item details, after you answered |
@@ -240,6 +241,10 @@ cancels), the answer is written into the box, and it is submitted for you **only
 right**. Anything else stays in the box with "heard: …", so a mishearing never costs you
 the item: press `Enter` to submit it anyway, or `F4` to say it again.
 
+`F5` switches **voice mode** on and off for the session: it listens as soon as each question
+appears, and a correct spoken answer moves on to the next question by itself, so a run of
+right answers needs no keys at all. A wrong or unclear answer still waits for you.
+
 Speech is recognised on your machine with [faster-whisper](https://github.com/SYSTRAN/faster-whisper);
 no audio leaves it. It is an optional extra:
 
@@ -252,8 +257,8 @@ wk voice                                    # say a word in each language and se
 It records with `arecord` or `pw-record` on Linux and `ffmpeg` on macOS. The first use
 downloads the model. Options live under `[voice]` in the config: `model` (`small` by default,
 about 0.7 s per answer on a CPU; `large-v3` is noticeably more accurate if you have a GPU),
-`auto_submit` (`correct`, `always`, `never`), `auto_listen` to start listening on every
-question, `silence_ms`, `input` for a specific microphone, and `alternatives`.
+`auto_submit` (`correct`, `always`, `never`), `auto_listen` to start every session in voice
+mode, `auto_continue` (seconds before a correct spoken answer moves on; 0 waits for Enter), `silence_ms`, `input` for a specific microphone, and `alternatives`.
 
 Short readings (き, ひ, こ, と) are the hardest to hear. For readings, a correct answer among the model's
 top `alternatives` guesses (default 5) is accepted, which on WaniKani's own recordings takes `large-v3`

@@ -123,6 +123,37 @@ async def main() -> None:
         assert not scr.awaiting and scr.query_one("#answer", Input).value == "water"
         print("auto_submit never -> waits for Enter")
         settings().voice_auto_submit = "correct"
+        scr.dismiss([]); await pilot.pause()
+        # voice mode: f5 starts listening without f4, a right answer moves on by itself and it listens again
+        settings().voice_auto_continue = 0.4
+        a, b = item(Part.MEANING), item(Part.MEANING)
+        scr = SessionScreen("study", [a, b]); app.push_screen(scr); await pilot.pause()
+        SAY.update(text="water", delay=0.3); SAY.pop("cancelled", None)
+        assert not scr.voice_mode and scr.voice_state == "idle"
+        await pilot.press("f5"); await pilot.pause(0.15)
+        assert scr.voice_mode and scr.voice_state in ("loading", "listening"), scr.voice_state
+        assert "voice mode" in scr.query_one("#status", Static).visual.plain
+        first = scr.current
+        for _ in range(80):
+            await pilot.pause(0.05)
+            if scr.current != first and scr.voice_state == "listening":
+                break
+        assert scr.current != first and not scr.awaiting and scr.voice_state == "listening", (scr.current is first, scr.awaiting, scr.voice_state)
+        print("voice mode: listened by itself, moved on after a right answer, listening again")
+        await pilot.press("f5"); await pilot.pause(0.3)
+        assert not scr.voice_mode and scr.voice_state == "idle" and "voice mode" not in scr.query_one("#status", Static).visual.plain
+        print("f5 again: off, microphone released")
+        # a wrong spoken answer in voice mode waits instead of moving on
+        SAY.update(text="fire", delay=0.2); SAY.pop("cancelled", None)
+        await pilot.press("f5"); await pilot.pause(0.1)
+        cur = scr.current
+        for _ in range(40):
+            await pilot.pause(0.05)
+            if scr.voice_state == "idle":
+                break
+        await pilot.pause(0.8)
+        assert scr.current == cur and not scr.awaiting and scr.query_one("#answer", Input).value == "fire"
+        print("voice mode: a wrong answer waits for you")
 
 
 asyncio.run(main())

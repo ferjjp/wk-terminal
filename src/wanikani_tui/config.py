@@ -91,7 +91,10 @@ model = "small"              # faster-whisper model: tiny | base | small | mediu
 device = "auto"              # auto | cpu | cuda
 auto_submit = "correct"      # correct: submit by itself only when what it heard is right; anything else waits
                              # for Enter, so a mishearing never costs you the item | always | never
-auto_listen = false          # start listening as soon as each question appears
+auto_listen = false          # start every session in voice mode (F5 switches it during a session): it listens
+                             # as soon as each question appears
+auto_continue = 1.5          # voice mode: seconds a correct spoken answer stays up before the next question
+                             # comes by itself; 0 = wait for Enter. Wrong answers always wait.
 silence_ms = 700             # stop listening after this much silence
 input = ""                   # microphone device for the recorder ("" = system default)
 alternatives = 5             # readings: also accept a correct answer among the model's top N guesses (short
@@ -146,6 +149,7 @@ evening_nudge = "20:00"      # one extra notification at this time if the goal i
 # synonym = "y"          note = "n"           info = "f1"            undo = "ctrl+z"
 # mark_correct = "plus"  mark_incorrect = "minus"                    leave = "escape"
 # anki_reveal = "space"  anki_correct = "1"   anki_incorrect = "2"   anki_toggle = "f3"    voice = "f4"
+# voice_mode = "f5"
 # full_app = "f2"        next = "right"       prev = "left"          select = "space"  select_all = "a"
 # scroll_down = "j"      scroll_up = "k"
 """
@@ -162,6 +166,7 @@ class Settings:
     voice_device: str = "auto"
     voice_auto_submit: str = "correct"
     voice_auto_listen: bool = False
+    voice_auto_continue: float = 1.5
     voice_silence_ms: int = 700
     voice_input: str = ""
     voice_alternatives: int = 5
@@ -221,6 +226,7 @@ def settings() -> Settings:
     auto = _get(raw, "voice", "auto_submit", "correct")
     s.voice_auto_submit = "always" if auto is True else "never" if auto is False else str(auto)
     s.voice_auto_listen = bool(_get(raw, "voice", "auto_listen", False))
+    s.voice_auto_continue = max(0.0, float(_get(raw, "voice", "auto_continue", 1.5)))
     s.voice_silence_ms = int(_get(raw, "voice", "silence_ms", 700))
     s.voice_input = str(_get(raw, "voice", "input", "") or "")
     s.voice_alternatives = max(1, min(10, int(_get(raw, "voice", "alternatives", 5))))

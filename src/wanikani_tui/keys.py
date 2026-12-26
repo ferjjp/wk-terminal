@@ -38,6 +38,7 @@ ACTIONS: dict[str, tuple[str, str, str]] = {
     "anki_incorrect": ("2", "reviews (Anki mode)", "I did not know it"),
     "anki_toggle": ("f3", "reviews", "switch Anki mode on/off for this session"),
     "voice": ("f4", "reviews", "speak the answer: press, talk, it stops on silence (press again to stop early)"),
+    "voice_mode": ("f5", "reviews", "voice mode on/off: listen on every question without pressing a key"),
     "leave": ("escape", "reviews / lessons", "wrap up or quit"),
     "full_app": ("f2", "popup", "open the full app"),
     "next": ("right", "lessons", "next item"),
