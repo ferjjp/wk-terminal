@@ -52,6 +52,28 @@ def available(device: str = "") -> tuple[bool, str]:
 # --------------------------------------------------------------------------- recording
 
 
+def _speech_span(rms: list[float]) -> tuple[int, int]:
+    """(index of the first chunk of speech or -1, number of quiet chunks at the end) for a take so far."""
+    ordered = sorted(rms)
+    floor = ordered[len(ordered) // 5]
+    threshold = max(floor * 3.0, 300.0)
+    first = -1
+    run = 0
+    for i, v in enumerate(rms):
+        run = run + 1 if v > threshold else 0
+        if run >= 3:
+            first = i - 2
+            break
+    if first < 0:
+        return -1, 0
+    trailing = 0
+    for v in reversed(rms):
+        if v > threshold:
+            break
+        trailing += 1
+    return first, trailing
+
+
 class Recorder:
     """One utterance: starts on `record()`, ends on silence after speech, on stop(), or on a time limit."""
 
@@ -61,6 +83,7 @@ class Recorder:
         self.max_chunks = int(max_seconds * 1000 / 30)
         self.wait_chunks = int(wait_seconds * 1000 / 30)
         self.level = 0.0          # 0..1, for a meter
+        self.ready = False        # the recorder has started delivering audio
         self.speaking = False
         self.error = ""
         self._stop = threading.Event()
@@ -89,7 +112,6 @@ class Recorder:
             return None
         chunks: list[bytes] = []
         rms_seen: list[float] = []
-        above = silent = 0
         first_speech = -1
         try:
             while not self._stop.is_set() and len(chunks) < self.max_chunks:
@@ -99,28 +121,22 @@ class Recorder:
                     if err and not chunks:
                         self.error = err.splitlines()[-1][:200]
                     break
+                self.ready = True
                 chunks.append(data)
                 rms = float(np.sqrt(np.mean(np.frombuffer(data, dtype=np.int16).astype(np.float32) ** 2)))
                 rms_seen.append(rms)
                 self.level = min(1.0, rms / 6000.0)
                 if len(rms_seen) < 5:  # ~150 ms to settle before judging anything
                     continue
-                floor = float(np.percentile(rms_seen, 20))
-                loud = rms > max(floor * 3.0, 350.0)
-                if loud:
-                    above += 1
-                    silent = 0
-                    if above >= 3 and first_speech < 0:
-                        first_speech = len(chunks) - above
-                        self.speaking = True
-                else:
-                    above = 0
-                    if first_speech >= 0:
-                        silent += 1
-                        if silent >= self.silence_chunks:
-                            break
-                    elif len(chunks) >= self.wait_chunks:
+                # Judge the whole take again on every chunk: someone who starts talking at once raises the
+                # noise estimate, and only the silence afterwards reveals that the start was speech.
+                first_speech, trailing = _speech_span(rms_seen)
+                self.speaking = first_speech >= 0
+                if first_speech >= 0:
+                    if trailing >= self.silence_chunks:
                         break
+                elif len(chunks) >= self.wait_chunks:
+                    break
         finally:
             self.level = 0.0
             try:
@@ -189,6 +205,7 @@ class Transcriber:
         self.device = ""
         self._model = None
         self._no_kanji: list[int] | None = None
+        self.last_confidence = 0.0
         self._lock = threading.Lock()
 
     def load(self) -> None:
@@ -247,7 +264,12 @@ class Transcriber:
             kwargs["suppress_tokens"] = [-1] + self._non_kana_token_ids()
             kwargs["initial_prompt"] = KANA_PROMPT
         segments, _info = self._model.transcribe(audio, **kwargs)
-        return "".join(seg.text for seg in segments).strip()
+        segments = list(segments)
+        self.last_confidence = min((seg.avg_logprob for seg in segments), default=-9.0)
+        # Whisper invents stock phrases ("thank you") for noise; those come with a high no-speech
+        # probability or a very low likelihood, so treat them as nothing heard.
+        kept = [seg for seg in segments if not (seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.5) and seg.avg_logprob > -1.2]
+        return "".join(seg.text for seg in kept).strip()
 
 
 # style only (single words, written in kana); deliberately unrelated to any answer
@@ -367,14 +389,22 @@ def cli_test(model: str, device: str, input_device: str, silence_ms: int, lang: 
     langs = ["ja", "en"] if lang == "both" else [lang]
     for lg in langs:
         what = "a Japanese word (it is written back in kana)" if lg == "ja" else "an English word or phrase"
-        print(f"\nSay {what}… (stops on silence)", flush=True)
         rec = Recorder(input_device, silence_ms=silence_ms)
-        audio = rec.record()
+        result: list[Any] = []
+        th = threading.Thread(target=lambda: result.append(rec.record()), daemon=True)
+        th.start()
+        t_wait = time.time()
+        while not rec.ready and th.is_alive() and time.time() - t_wait < 3:
+            time.sleep(0.02)
+        print(f"\n● Say {what} now… (stops on silence)", flush=True)
+        th.join()
+        audio = result[0] if result else None
         if audio is None:
-            print(f"  nothing heard{': ' + rec.error if rec.error else ''}")
+            print(f"  nothing heard{': ' + rec.error if rec.error else ' (no sound above the room noise for 6 s; is the right microphone the default?)'}")
             continue
         t0 = time.time()
         text = tr.transcribe(audio, lg, kana_only=(lg == "ja"))
         shown = to_hiragana(text) if lg == "ja" else (meaning_variants(text) or [""])[0]
-        print(f"  heard: {shown}   ({len(audio) / RATE:.1f} s of audio, transcribed in {time.time() - t0:.2f} s)")
+        took = f"{len(audio) / RATE:.1f} s of audio, transcribed in {time.time() - t0:.2f} s"
+        print(f"  heard: {shown}   ({took})" if shown else f"  sound, but no clear words ({took})")
     return 0

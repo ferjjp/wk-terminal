@@ -70,6 +70,15 @@ def test_recorder_stops_on_silence_after_speech(monkeypatch):
     assert rec.record() is None             # only silence: gives up
 
 
+def test_speech_at_the_very_start_is_still_found():
+    # talking from the first chunk used to inflate the noise estimate so nothing was ever "loud"
+    rms = [5000.0] * 25 + [60.0] * 30
+    first, trailing = voice._speech_span(rms)
+    assert first == 0 and trailing == 30
+    assert voice._speech_span([60.0, 70.0, 65.0] * 20) == (-1, 0)
+    assert voice._speech_span([5000.0] * 25)[0] == -1      # no silence yet: cannot tell, keep listening
+
+
 def test_available_reports_missing_extra(monkeypatch):
     monkeypatch.setattr(voice.importlib.util, "find_spec", lambda name: None)
     ok, why = voice.available()

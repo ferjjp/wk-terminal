@@ -27,7 +27,7 @@ SAY = {"text": "", "audio": object(), "delay": 0.2}
 
 class FakeRecorder:
     def __init__(self, *a, **k):
-        self.level, self.speaking, self.error, self._stop = 0.3, True, "", False
+        self.level, self.speaking, self.error, self._stop, self.ready = 0.3, True, "", False, True
     def stop(self): self._stop = True
     def cancel(self): self._stop = True; SAY["cancelled"] = True
     def record(self):

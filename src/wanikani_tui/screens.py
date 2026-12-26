@@ -1234,7 +1234,11 @@ class SessionScreen(Screen[list[Item]]):
             rec = self._recorder
             level = rec.level if rec else 0.0
             t.append("● ", style="bold red")
-            t.append("listening  " if not (rec and rec.speaking) else "hearing you  ", style="bold")
+            if not (rec and rec.ready):
+                t = Text("starting the microphone…", style="dim")
+                self.query_one("#feedback", Static).update(t)
+                return
+            t.append("listening  " if not rec.speaking else "hearing you  ", style="bold")
             t.append("▮" * int(level * 20), style="green")
             t.append("▯" * (20 - int(level * 20)), style="dim")
             t.append(f"\n{key('voice')} stop · {key('leave')} cancel", style="dim")
