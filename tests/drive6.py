@@ -143,17 +143,69 @@ async def main() -> None:
         await pilot.press("f5"); await pilot.pause(0.3)
         assert not scr.voice_mode and scr.voice_state == "idle" and "voice mode" not in scr.query_one("#status", Static).visual.plain
         print("f5 again: off, microphone released")
-        # a wrong spoken answer in voice mode waits instead of moving on
+        # a wrong spoken answer in voice mode stays put and listens again; the second take can be right
         SAY.update(text="fire", delay=0.2); SAY.pop("cancelled", None)
         await pilot.press("f5"); await pilot.pause(0.1)
         cur = scr.current
-        for _ in range(40):
+        for _ in range(60):
             await pilot.pause(0.05)
-            if scr.voice_state == "idle":
+            if scr.query_one("#answer", Input).value == "fire" and scr.voice_state == "listening":
                 break
-        await pilot.pause(0.8)
-        assert scr.current == cur and not scr.awaiting and scr.query_one("#answer", Input).value == "fire"
-        print("voice mode: a wrong answer waits for you")
+        SAY.update(text="water", delay=1.0)
+        await pilot.pause(0.3)
+        shown = scr.query_one("#feedback", Static).visual.plain
+        assert scr.current == cur and not scr.awaiting and scr.voice_state == "listening", scr.voice_state
+        assert "heard: fire" in shown and ("listening" in shown or "hearing" in shown or "microphone" in shown), shown
+        for _ in range(80):
+            await pilot.pause(0.05)
+            if scr.awaiting:
+                break
+        assert scr.awaiting and cur[0].wrong[Part.MEANING] == 0 and scr.query_one("#answer", Input).value == "water"
+        print("voice mode: a wrong answer listens again, second take right ->", shown.splitlines()[0])
+        scr.dismiss([]); await pilot.pause()
+        # Enter while it listens again submits what was heard
+        it = item(Part.MEANING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()
+        SAY.update(text="fire", delay=0.2); SAY.pop("cancelled", None)
+        await pilot.press("f5")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if scr.query_one("#answer", Input).value == "fire" and scr.voice_state == "listening":
+                break
+        await pilot.press("enter"); await pilot.pause(0.3)
+        assert scr.awaiting and it.wrong[Part.MEANING] == 1 and scr.voice_state == "idle", (scr.awaiting, scr.voice_state)
+        print("voice mode: Enter during the second take submits the heard answer")
+        scr.dismiss([]); await pilot.pause()
+        # another reading (kun'yomi where on'yomi is wanted): the hint stays and it listens again
+        it = item(Part.READING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()
+        SAY.pop("cancelled", None)
+        from wanikani_tui.answers import check_reading
+        other = next((r["reading"] for r in it.subject.readings if r["reading"] not in it.subject.accepted_readings), None)
+        if other:
+            SAY.update(text=other, delay=0.2)
+            await pilot.press("f5")
+            for _ in range(60):
+                await pilot.pause(0.05)
+                if scr.voice_state == "listening" and scr._voice_note is not None:
+                    break
+            shown = scr.query_one("#feedback", Static).visual.plain
+            assert not scr.awaiting and scr.voice_state == "listening" and it.wrong[Part.READING] == 0, scr.voice_state
+            print("voice mode: other reading -> hint kept, listening again:", shown.splitlines()[0][:60])
+        else:
+            print("SKIPPED other-reading case: fixture item has no non-accepted reading")
+
+        scr.dismiss([]); await pilot.pause()
+        # nothing heard: it tries a few more times, then stops holding the microphone
+        it = item(Part.MEANING); scr = SessionScreen("study", [it]); app.push_screen(scr); await pilot.pause()
+        SAY.pop("cancelled", None); SAY.update(audio=None, delay=0.1)
+        await pilot.press("f5")
+        for _ in range(120):
+            await pilot.pause(0.05)
+            if scr._voice_silent >= 4 and scr.voice_state == "idle":
+                break
+        await pilot.pause(1.0)
+        shown = scr.query_one("#feedback", Static).visual.plain
+        assert scr._voice_silent == 4 and scr.voice_state == "idle" and "waiting" in shown, (scr._voice_silent, scr.voice_state, shown)
+        print("voice mode: silence ->", shown)
 
 
 asyncio.run(main())

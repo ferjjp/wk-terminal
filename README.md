@@ -243,7 +243,7 @@ the item: press `Enter` to submit it anyway, or `F4` to say it again.
 
 `F5` switches **voice mode** on and off for the session: it listens as soon as each question
 appears, and a correct spoken answer moves on to the next question by itself, so a run of
-right answers needs no keys at all. A wrong or unclear answer still waits for you.
+right answers needs no keys at all. After a wrong or unclear answer, or a hint that another reading is wanted, it listens again so you can just say it again; `Enter` submits what it heard instead.
 
 Speech is recognised on your machine with [faster-whisper](https://github.com/SYSTRAN/faster-whisper);
 no audio leaves it. It is an optional extra:

@@ -1033,6 +1033,8 @@ class SessionScreen(Screen[list[Item]]):
         self.revealed = False
         self.voice_state = "idle"      # idle | loading | listening | transcribing
         self.voice_mode = cfg.voice_auto_listen  # listen on every question; the voice_mode key switches it for the session
+        self._voice_note: Text | None = None  # voice mode: what happened to the last take, kept above the meter
+        self._voice_silent = 0                # voice mode: takes in a row in which nothing was heard
         self._recorder = None
         self._voice_timer = None
         self.popup_done = 0
@@ -1086,6 +1088,8 @@ class SessionScreen(Screen[list[Item]]):
         s = item.subject
         self.awaiting = False
         self.last_answer = None
+        self._voice_note = None
+        self._voice_silent = 0
         self.query_one("#char", CharDisplay).show(s)
         prompt = self.query_one("#prompt", Static)
         prompt.remove_class("meaning", "reading")
@@ -1183,7 +1187,9 @@ class SessionScreen(Screen[list[Item]]):
             self.next_prompt()
             return
         if self.voice_state != "idle":
-            return
+            if not event.value.strip():
+                return
+            self._voice_cancel()  # Enter while it listens again: take what is in the box
         self._submit_text(event.value)
 
     def _check(self, typed: str):
@@ -1198,7 +1204,9 @@ class SessionScreen(Screen[list[Item]]):
         item, part = self.current
         result = self._check(typed)
         if result.verdict is Verdict.RETRY:
-            self.query_one("#feedback", Static).update(Text(result.message, style="bold yellow"))
+            note = Text(result.message, style="bold yellow")
+            self.query_one("#feedback", Static).update(note)
+            self._voice_again(note)
             return
         self._apply_verdict(item, part, result.verdict is Verdict.CORRECT, typed, result)
 
@@ -1230,14 +1238,18 @@ class SessionScreen(Screen[list[Item]]):
         if self.voice_state == "idle":
             return
         t = Text()
+        if self._voice_note is not None:
+            t.append_text(self._voice_note)
+            t.append("\n")
         if self.voice_state == "loading":
             t.append("loading the speech model…", style="dim")
         elif self.voice_state == "listening":
             rec = self._recorder
             level = rec.level if rec else 0.0
-            t.append("● ", style="bold red")
+            if rec and rec.ready:
+                t.append("● ", style="bold red")
             if not (rec and rec.ready):
-                t = Text("starting the microphone…", style="dim")
+                t.append("starting the microphone…", style="dim")
                 self.query_one("#feedback", Static).update(t)
                 return
             t.append("listening  " if not rec.speaking else "hearing you  ", style="bold")
@@ -1263,9 +1275,24 @@ class SessionScreen(Screen[list[Item]]):
             self._auto_listen()
         else:
             self.notify("Voice mode off")
+            self._voice_note = None
             if self.voice_state != "idle":
                 self._voice_cancel()
         self.update_status()
+
+    def _voice_again(self, note: Text | None = None, silent: bool = False) -> None:
+        """Voice mode: a take that did not settle the question (wrong, another reading, unclear) listens again by itself."""
+        if not self.voice_mode or self.awaiting or self.anki:
+            return
+        self._voice_silent = self._voice_silent + 1 if silent else 0
+        if self._voice_silent >= 4:  # nobody there: stop holding the microphone open
+            self._voice_note = None
+            self.query_one("#feedback", Static).update(
+                Text(f"voice mode is waiting · {key('voice')} to speak", style="dim")
+            )
+            return
+        self._voice_note = note
+        self.set_timer(0.5, self._auto_listen)
 
     def _voice_continue(self, answered: object) -> None:
         """Voice mode: move on by itself after a spoken answer that was right, so no key is needed between items."""
@@ -1306,8 +1333,10 @@ class SessionScreen(Screen[list[Item]]):
         if self.voice_state != "listening":
             return
         if audio is None:
-            msg = f"microphone problem: {rec.error}" if rec.error else f"didn't hear anything · {key('voice')} to try again"
-            call(self._voice_reset, Text(msg, style="yellow"))
+            if rec.error:
+                call(self._voice_reset, Text(f"microphone problem: {rec.error}", style="yellow"))
+            else:
+                call(self._voice_silence, item, part)
             return
         self.voice_state = "transcribing"
         try:
@@ -1325,6 +1354,21 @@ class SessionScreen(Screen[list[Item]]):
                 others = []
         call(self._voice_done, item, part, text, others)
 
+    def _voice_silence(self, item: Item, part: Part) -> None:
+        if self.voice_state != "listening":
+            return
+        keep = self._voice_note  # still true: the earlier take's "heard: …" or retry hint
+        self._voice_reset(keep or Text(f"didn't hear anything · {key('voice')} to try again", style="yellow"))
+        if self.current == (item, part):
+            self._voice_again(keep, silent=True)
+
+    def _voice_unclear(self) -> None:
+        note = Text("didn't catch that", style="yellow")
+        shown = note.copy()
+        shown.append(f" · {key('voice')} to try again" if not self.voice_mode else " · say it again")
+        self.query_one("#feedback", Static).update(shown)
+        self._voice_again(shown)
+
     def _voice_done(self, item: Item, part: Part, transcript: str, others: list[str] | None = None) -> None:
         from . import voice
 
@@ -1337,7 +1381,7 @@ class SessionScreen(Screen[list[Item]]):
         if part is Part.READING:
             answer = voice.reading_answer(transcript, [r["reading"] for r in s.readings])
             if not answer or any(ch.isascii() and ch.isalnum() for ch in answer):
-                self.query_one("#feedback", Static).update(Text(f"didn't catch that · {key('voice')} to try again", style="yellow"))
+                self._voice_unclear()
                 return
             if self._check(answer).verdict is not Verdict.CORRECT:
                 for other in others or []:
@@ -1348,7 +1392,7 @@ class SessionScreen(Screen[list[Item]]):
         else:
             variants = voice.meaning_variants(transcript)
             if not variants:
-                self.query_one("#feedback", Static).update(Text(f"didn't catch that · {key('voice')} to try again", style="yellow"))
+                self._voice_unclear()
                 return
             # same-sounding spellings ("for" / "four"): take the one that is right, if any
             answer = next((v for v in variants if check_meaning(v, s).verdict is Verdict.CORRECT), variants[0])
@@ -1366,8 +1410,12 @@ class SessionScreen(Screen[list[Item]]):
             return
         hint = Text("heard: ", style="dim")
         hint.append(answer, style="bold")
-        hint.append(f"  ·  Enter to submit · {key('voice')} to say it again", style="dim")
+        if self.voice_mode:
+            hint.append("  ·  not right: say it again, or Enter to submit it", style="dim")
+        else:
+            hint.append(f"  ·  Enter to submit · {key('voice')} to say it again", style="dim")
         self.query_one("#feedback", Static).update(hint)
+        self._voice_again(hint)
 
     def _apply_verdict(self, item: Item, part: Part, correct: bool, typed: str, result=None, override: bool = False) -> None:
         s = item.subject
